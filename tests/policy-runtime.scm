@@ -4,8 +4,10 @@
              (gnu image)
              ((gnu packages admin) #:select (sudo))
              ((gnu packages dns) #:select (avahi))
+             ((gnu packages fonts) #:select (font-gnu-unifont))
              (gnu packages glib)
              (gnu packages gnupg)
+             ((gnu packages gtk) #:select (pango))
              (gnu packages guile)
              (gnu packages linux)
              ((gnu packages package-management) #:select (guix))
@@ -120,7 +122,49 @@
        (string-contains
         (object->string
          (package-arguments (package-build-fix gobject-introspection "x86_64-linux")))
-        "-Dlibdir=lib")))
+         "-Dlibdir=lib")))
+
+;; Inspect the generated builder, not the outer lazy wrapper's arguments.  A
+;; native source-build miss must carry the fix through Unifont's build-only
+;; FontForge input and then FontForge's Pango input, with introspection intact.
+(define (bag-input bag label)
+  (cadr (assoc label (append (bag-build-inputs bag) (bag-host-inputs bag)))))
+(define (configure-flags expression)
+  (and (pair? expression)
+       (if (eq? (car expression) #:configure-flags)
+           (cadr expression)
+           (or (configure-flags (car expression)) (configure-flags (cdr expression))))))
+(for-each
+ (lambda (system policy)
+   (test-assert (string-append system ": Unifont's native FontForge/Pango fallback has coherent library paths")
+     (parameterize ((%current-system system) (%current-target-system #f) (%graft? #f))
+       (let* ((font (package->bag (build-policy-package policy font-gnu-unifont)
+                                  system #f #:graft? #f))
+              (fontforge (package->bag (bag-input font "fontforge") system #f #:graft? #f))
+              (pango (bag-input fontforge "pango")))
+         (with-store store
+           (let* ((drv (package-derivation store pango system #:graft? #f))
+                  (builder (last (derivation-builder-arguments drv)))
+                  (flags (eval (configure-flags (call-with-input-file builder read))
+                               (current-module))))
+             (and (string=? system (derivation-system drv))
+                  (member "-Dlibdir=lib" flags)
+                  (member "-Dintrospection=enabled" flags))))))))
+ '("armhf-linux" "aarch64-linux") (list %rpi2-build-policy %rpi4-build-policy))
+
+(for-each
+ (lambda (system policy)
+   (test-equal (string-append system ": a Pango native hit keeps its upstream derivation")
+     (with-store store
+       (derivation-file-name (package-derivation store pango system #:graft? #f)))
+     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
+       (with-store store
+         (derivation-file-name
+          (package-derivation store (build-policy-package policy pango) system #:graft? #f))))))
+ '("armhf-linux" "aarch64-linux")
+ ;; Fresh policies keep these hit decisions independent from the forced misses.
+ (list (make-raspberry-pi-build-policy #:system "armhf-linux")
+       (make-raspberry-pi-build-policy #:system "aarch64-linux")))
 
 (test-assert "EXSLT crypto remains enabled under the ARM policy"
   (lookup-package-input (build-policy-package %rpi2-build-policy libxslt) "libgcrypt"))

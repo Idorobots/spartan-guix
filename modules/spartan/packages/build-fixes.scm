@@ -48,6 +48,7 @@
                      ""))))))))))
    ((or (is? "harfbuzz" "11.4.4")
         (is? "cairo" "1.18.4")
+        (is? "pango" "1.57.1")
         (is? "gobject-introspection" "1.86.0")
         (and armhf?
              (or (is? "linux-pam" "1.7.2")
