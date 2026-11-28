@@ -113,7 +113,7 @@
            (and (not (eq? p (package-build-fix p "armhf-linux")))
                 (eq? p (package-build-fix p "aarch64-linux"))
                 (eq? p (package-build-fix p "x86_64-linux"))))
-         (list libgpg-error linux-pam dbus glib python-trio)))
+          (list libgpg-error linux-pam dbus glib python-trio kbd)))
 
 (test-assert "common sandbox and test fallbacks retain their fixes"
   (and (string-contains (object->string
@@ -134,6 +134,29 @@
        (if (eq? (car expression) #:configure-flags)
            (cadr expression)
            (or (configure-flags (car expression)) (configure-flags (cdr expression))))))
+
+(test-assert "ARMhf kbd's generated builder enables large-file directory scanning"
+  (with-store store
+    (let* ((drv (package-derivation store (build-policy-package %rpi2-build-policy kbd)
+                                    "armhf-linux" #:graft? #f))
+           (builder (last (derivation-builder-arguments drv)))
+           (flags (eval (configure-flags (call-with-input-file builder read))
+                        (current-module))))
+      (member "CPPFLAGS=-D_FILE_OFFSET_BITS=64" flags))))
+
+(for-each
+ (lambda (system policy)
+   (test-equal (string-append system ": a kbd native hit keeps its upstream derivation")
+     (with-store store
+       (derivation-file-name (package-derivation store kbd system #:graft? #f)))
+     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
+       (with-store store
+         (derivation-file-name
+          (package-derivation store (build-policy-package policy kbd) system #:graft? #f))))))
+ '("armhf-linux" "aarch64-linux")
+ (list (make-raspberry-pi-build-policy #:system "armhf-linux")
+       (make-raspberry-pi-build-policy #:system "aarch64-linux")))
+
 (for-each
  (lambda (system policy)
    (test-assert (string-append system ": Unifont's native FontForge/Pango fallback has coherent library paths")

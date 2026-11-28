@@ -28,6 +28,15 @@
     (package/inherit base
       (native-inputs (cons (list "gettext" gettext-minimal)
                            (package-native-inputs base)))))
+   ((and armhf? (is? "kbd" "2.5.1"))
+    ;; scandir's 32-bit directory offsets can overflow on the build filesystem,
+    ;; breaking keymap lookup and its tests.  Use the large-file API throughout
+    ;; the package instead of disabling the directory-search tests.
+    (package/inherit base
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:configure-flags flags #~'())
+          #~(cons "CPPFLAGS=-D_FILE_OFFSET_BITS=64" #$flags))))))
    ((and armhf? (is? "glib" "2.86.0"))
     (package/inherit base
       (arguments
