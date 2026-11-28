@@ -7,6 +7,7 @@
              ((gnu packages fonts) #:select (font-gnu-unifont))
              (gnu packages glib)
              (gnu packages gnupg)
+             ((gnu packages golang-web) #:select (go-github-com-hashicorp-go-sockaddr))
              ((gnu packages gtk) #:select (pango))
              (gnu packages guile)
              (gnu packages linux)
@@ -113,7 +114,8 @@
            (and (not (eq? p (package-build-fix p "armhf-linux")))
                 (eq? p (package-build-fix p "aarch64-linux"))
                 (eq? p (package-build-fix p "x86_64-linux"))))
-          (list libgpg-error linux-pam dbus glib python-trio kbd)))
+          (list libgpg-error linux-pam dbus glib python-trio kbd
+                go-github-com-hashicorp-go-sockaddr)))
 
 (test-assert "common sandbox and test fallbacks retain their fixes"
   (and (string-contains (object->string
@@ -145,17 +147,21 @@
       (member "CPPFLAGS=-D_FILE_OFFSET_BITS=64" flags))))
 
 (for-each
- (lambda (system policy)
-   (test-equal (string-append system ": a kbd native hit keeps its upstream derivation")
-     (with-store store
-       (derivation-file-name (package-derivation store kbd system #:graft? #f)))
-     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
-       (with-store store
-         (derivation-file-name
-          (package-derivation store (build-policy-package policy kbd) system #:graft? #f))))))
- '("armhf-linux" "aarch64-linux")
- (list (make-raspberry-pi-build-policy #:system "armhf-linux")
-       (make-raspberry-pi-build-policy #:system "aarch64-linux")))
+ (lambda (base)
+   (for-each
+    (lambda (system policy)
+      (test-equal (string-append system ": a " (package-name base)
+                                 " native hit keeps its upstream derivation")
+        (with-store store
+          (derivation-file-name (package-derivation store base system #:graft? #f)))
+        (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
+          (with-store store
+            (derivation-file-name
+             (package-derivation store (build-policy-package policy base) system #:graft? #f))))))
+    '("armhf-linux" "aarch64-linux")
+    (list (make-raspberry-pi-build-policy #:system "armhf-linux")
+          (make-raspberry-pi-build-policy #:system "aarch64-linux"))))
+ (list kbd go-github-com-hashicorp-go-sockaddr))
 
 (for-each
  (lambda (system policy)

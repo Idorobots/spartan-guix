@@ -93,6 +93,17 @@
                      "int main(void) { return 77; }")
                     (("DEFINE_TEST_MAIN\\(LOG_INFO\\);")
                      "int main(void) { return 77; }"))))))))))
+   ((and armhf? (is? "go-github-com-hashicorp-go-sockaddr" "1.0.7"))
+    ;; The test suite's untyped integer constants overflow on 32-bit Go.
+    (package/inherit base
+      (source
+       (origin (inherit (package-source base))
+         (patches
+          (append (origin-patches (package-source base))
+                  (list (local-file
+                         (canonicalize-path
+                          (search-path %load-path
+                                       "spartan/patches/go-sockaddr-32bit-tests.patch"))))))))))
    ((and armhf? (is? "libgpg-error" "1.61"))
     ;; ARM hard float has no wider long double: LDBL_MAX equals DBL_MAX.
     (package/inherit base
