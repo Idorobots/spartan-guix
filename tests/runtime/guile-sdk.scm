@@ -8,7 +8,7 @@
              (guix gexp)
              (guix packages)
              (guix store)
-             (spartan packages guile)
+             (spartan packages mixed)
              (spartan packages build-fixes)
              (spartan packages guile-config)
              (spartan packages guile-snarf)
@@ -17,6 +17,7 @@
 
 (define sdk-package
   (make-mixed-compilation-rewriter
+   #:consumers (list guile-3.0 guile-3.0-latest)
    #:package-transform aarch64-package-transform))
 
 (define (sdk-check guile rewrite)

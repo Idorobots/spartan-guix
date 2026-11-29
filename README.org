@@ -488,9 +488,8 @@ The Pi factory selects one implementation from =(spartan packages build-fixes)=:
 | AArch64 Cortex-A53 | =aarch64-cortex-a53-package-transform= | AArch64 corrections plus Guile's erratum 843419 linker workaround. |
 
 The transform applies SDK corrections to cross-built Guile and the Cortex-A53
-linker correction to native and cross-built AArch64 Guile. Extra host mixed roots and
-their corrections belong in the consuming configuration. The homelab supplies
-its D-Bus, elogind and Node Exporter corrections that way.
+linker correction to native and cross-built AArch64 Guile. Supply additional
+mixed roots and recipe corrections from the consuming system configuration.
 
 ** Package helpers
 
@@ -526,24 +525,34 @@ adapters and their compilation platforms. Pass =#:deep? #f= to omit implicit
 inputs. =map-compilation-package= transforms the captured recipe of just one
 adapted package.
 
-*** Guile and dependency transformations
+*** Guile SDK and dependency routing
 
 - =(spartan packages guile-snarf)=: =guile-with-native-snarf= adjusts Guile's
   installed preprocessor defaults.
 - =(spartan packages guile-config)=: =guile-with-native-config= supplies a usable
   =pkg-config= for the installed Guile SDK.
-- =(spartan packages guile)=: =make-mixed-compilation-rewriter= returns a package
-  transformation accepting =#:package-transform=, =#:replacements= (package pairs),
-  =#:system= (compilation platform), =#:runtime-system= (default
-  ="aarch64-linux"=), =#:guiles=
-  and =#:consumers= (packages to adapt).
+
+The generic graph-routing functions live in =(spartan packages mixed)=:
+
+| Entry point | Responsibility |
+|-------------+----------------|
+| =make-mixed-compilation-rewriter= | Route declared runtime dependencies and propagated libraries, align selected native tools, and adapt the explicit =#:consumers= list. |
+| =make-native-first-package-mapper= | Select derivations lazily, traverse unavailable candidates' build inputs and hidden gexp references, and isolate lowering caches. |
+
+=make-mixed-compilation-rewriter= takes =#:package-transform=, =#:replacements=
+(package pairs), =#:system= (compilation platform), =#:runtime-system= (default
+="aarch64-linux"=), and =#:consumers=. No packages are selected by default.
+Guile uses the same consumer list and routing as any other selected package.
+The OS build policy orchestrates these two passes and routes service references;
+it supplies no separate package graph walker.
 
 #+begin_src scheme
-(use-modules (gnu packages guile) (spartan packages guile)
+(use-modules (gnu packages guile) (spartan packages mixed)
              (spartan packages build-fixes))
 (define with-guile-sdk
   (make-mixed-compilation-rewriter
    #:runtime-system "armhf-linux"
+   #:consumers (list guile-3.0 guile-3.0-latest guile-readline)
    #:package-transform armhf-package-transform))
 (with-guile-sdk guile-readline)
 #+end_src

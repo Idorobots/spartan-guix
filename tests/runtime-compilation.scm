@@ -18,7 +18,6 @@
              (guix profiles)
              (guix store)
              (guix utils)
-             (spartan packages guile)
              (spartan packages guile-config)
              (spartan packages guile-snarf)
              (spartan packages mixed)
@@ -37,6 +36,7 @@
 (define selected (append (list guile-3.0 guile-3.0-latest) consumers))
 (define (rewriter runtime system)
   (make-mixed-compilation-rewriter #:runtime-system runtime #:system system
+                                  #:consumers selected
                                #:package-transform sdk-transform))
 
 (for-each
@@ -67,6 +67,7 @@
          ;; A fresh transform supplies independent adapter identities/decisions.
          (let ((rewrite (make-mixed-compilation-rewriter
                          #:runtime-system runtime #:system "x86_64-linux"
+                         #:consumers selected
                          #:package-transform (lambda (p system) (package (inherit p))))))
            (every (lambda (base)
                     (let ((bag (package->bag (rewrite base) runtime #f)))

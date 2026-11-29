@@ -10,7 +10,6 @@
              (ice-9 popen)
              (ice-9 textual-ports)
              (spartan packages build-fixes)
-             (spartan packages guile)
              (spartan packages guile-config)
              (spartan packages guile-snarf)
              (spartan packages mixed)
@@ -86,7 +85,9 @@
 (define sdk-fixes (compose guile-with-native-snarf guile-with-native-config))
 (define (sdk-transform p system)
   (if (string=? (package-name p) "guile") (sdk-fixes p) p))
-(define sdk-package (make-mixed-compilation-rewriter #:package-transform sdk-transform))
+(define sdk-package
+  (make-mixed-compilation-rewriter #:package-transform sdk-transform
+                                  #:consumers (list guile-3.0 guile-3.0-latest)))
 (define plain-package (make-mixed-compilation-rewriter))
 
 (test-assert "runtime rewriting leaves consumer arguments untouched"
@@ -104,7 +105,8 @@
                            "aarch64-linux-gnu")))
           (parameterize ((%current-system system) (%current-target-system target))
             (let* ((rewrite (make-mixed-compilation-rewriter
-                             #:package-transform sdk-transform #:system system))
+                             #:package-transform sdk-transform #:system system
+                             #:consumers (list guile-3.0 guile-3.0-latest)))
                    (selected (rewrite base))
                    (bag (package->bag selected "aarch64-linux" #f))
                    (flags (apply (lambda* (#:key configure-flags #:allow-other-keys)
@@ -151,6 +153,7 @@
 (test-assert "Avahi skips daemon tests without patching its source and receives SDK-only Guile"
   (let* ((rewrite (make-mixed-compilation-rewriter
                    #:package-transform sdk-transform
+                   #:consumers (list guile-3.0 guile-3.0-latest)
                     #:replacements
                     `((,guile-avahi . ,(aarch64-package-transform guile-avahi "aarch64-linux")))))
          (p (rewrite guile-avahi)))

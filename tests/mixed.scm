@@ -23,7 +23,6 @@
              (nongnu packages linux)
              (spartan packages firmware)
              (spartan packages cortex-a53)
-             (spartan packages guile)
              (spartan packages guile-config)
              (spartan packages guile-snarf)
              (spartan packages mixed)
@@ -57,12 +56,16 @@
 (define* (cortex-package p #:key (system %system) (extra-mixed-packages '()))
   ((make-mixed-compilation-rewriter
     #:package-transform cortex-transform #:system system
-    #:consumers (append (list shepherd-0.10 shepherd-1.0 guile-ssh guile-readline)
+    #:consumers (append (list guile-3.0 guile-3.0-latest
+                              shepherd-0.10 shepherd-1.0 guile-ssh guile-readline)
                         extra-mixed-packages)) p))
 (define guile-3.0/rpi3 (cortex-package guile-3.0))
 (define guile-3.0-latest/rpi3 (cortex-package guile-3.0-latest))
 (define* (sdk-package p #:key (system %system))
-  ((make-mixed-compilation-rewriter #:package-transform sdk-transform #:system system) p))
+  ((make-mixed-compilation-rewriter
+    #:package-transform sdk-transform #:system system
+    #:consumers (list guile-3.0 guile-3.0-latest
+                      shepherd-0.10 shepherd-1.0 guile-ssh guile-readline)) p))
 
 (define routed
   (package-with-compilation-system hello #:system "x86_64-linux"))
@@ -97,7 +100,29 @@
 
 (test-assert "unaffected base packages retain upstream object identity"
   (and (eq? hello (cortex-package hello))
-       (eq? man-db (cortex-package man-db))))
+        (eq? man-db (cortex-package man-db))))
+
+(test-assert "an unconfigured rewriter selects no packages, including Guile"
+  (let ((rewrite (make-mixed-compilation-rewriter)))
+    (every (lambda (p) (eq? p (rewrite p)))
+           (list hello guile-3.0 guile-3.0-latest shepherd-1.0))))
+
+(test-assert "one selected-package list aligns arbitrary runtime and native libraries"
+  (let* ((library (package (inherit hello) (name "selected-runtime-library")))
+         (consumer (package (inherit hello) (name "selected-library-consumer")
+                     (inputs (list library)) (propagated-inputs (list library))
+                     (native-inputs (list library hello))))
+         (rewrite (make-mixed-compilation-rewriter #:runtime-system "armhf-linux"
+                                                  #:consumers (list library)))
+         (selected (rewrite consumer)))
+    (and
+     (parameterize ((%current-system "armhf-linux") (%current-target-system #f))
+       (and (eq? (rewrite library) (lookup-package-input selected "selected-runtime-library"))
+            (eq? (rewrite library) (lookup-package-native-input selected "selected-runtime-library"))
+            (eq? (rewrite library) (lookup-package-propagated-input selected "selected-runtime-library"))))
+     (parameterize ((%current-system "x86_64-linux") (%current-target-system "arm-linux-gnueabihf"))
+       (and (eq? (rewrite library) (lookup-package-input selected "selected-runtime-library"))
+            (eq? library (lookup-package-native-input selected "selected-runtime-library")))))))
 
 (define consumer
   (package

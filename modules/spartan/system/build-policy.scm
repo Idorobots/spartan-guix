@@ -7,7 +7,6 @@
   #:use-module (gnu services shepherd)
   #:use-module (gnu services ssh)
   #:use-module (gnu system)
-  #:use-module ((gnu packages guile) #:select (guile-3.0 guile-3.0-latest))
   #:use-module ((gnu packages package-management) #:select (guix))
   #:use-module ((guix config) #:select (%system))
   #:use-module (guix gexp)
@@ -16,7 +15,6 @@
   #:use-module (guix packages)
   #:use-module (guix records)
   #:use-module (guix utils)
-  #:use-module (spartan packages guile)
   #:use-module (spartan packages mixed)
   #:use-module (spartan services klipper)
   #:use-module (spartan services moonraker)
@@ -52,15 +50,11 @@ Guile SDK and hardware corrections.  Image tools use it in their own build-syste
 context; platform transforms must respect the package's effective output system."
   (let* ((system (gnu-triplet->nix-system system))
          (build-system (gnu-triplet->nix-system build-system))
-         (guiles (filter (lambda (p) (memq p (list guile-3.0 guile-3.0-latest)))
-                         mixed-packages))
-         (consumers (lset-difference eq? mixed-packages guiles))
          (runtime
           (make-mixed-compilation-rewriter
            #:runtime-system system #:system build-system
            #:package-transform package-transform
-           #:guiles guiles
-           #:consumers consumers)))
+           #:consumers mixed-packages)))
     (call-with-values
         (lambda ()
           (make-native-first-package-mapper

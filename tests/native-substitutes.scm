@@ -10,7 +10,6 @@
              (guix profiles)
              (guix store)
              (guix utils)
-             (spartan packages guile)
              (spartan packages mixed)
              (srfi srfi-1)
              (srfi srfi-64))
@@ -180,6 +179,7 @@
        ;; identities; library choices remain shared, just as in one invocation.
        (let* ((rewrite (make-mixed-compilation-rewriter
                         #:system "x86_64-linux"
+                        #:consumers (list guile-3.0 guile-3.0-latest guile-readline)
                         #:package-transform (lambda (p system) (package (inherit p)))))
               (bases (list guile-3.0 guile-3.0-latest guile-readline)))
          (parameterize ((available?

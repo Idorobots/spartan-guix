@@ -15,11 +15,76 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
   #:export (package-with-compilation-system
+            make-mixed-compilation-rewriter
             map-compilation-package
             make-compilation-package-mapper
             make-native-first-package-mapper
             native-outputs-available?
-            native-package-outputs-available?))
+             native-package-outputs-available?))
+
+(define make-mixed-compilation-rewriter
+  (memoize
+   (lambda* (#:key (replacements '()) (system %system)
+                  (runtime-system "aarch64-linux")
+                  (package-transform (lambda (p system) p))
+                  (consumers '()))
+     "Return a runtime dependency rewriter with explicit mixed CONSUMERS.
+Route declared runtime inputs, propagated libraries and replacements before
+adapting selected packages.  Native consumers align duplicate selected inputs;
+cross consumers retain their build-machine tools.  PACKAGE-TRANSFORM takes a
+package and output system and forms native candidates and cross recipes.
+No packages or platform fixes are selected by default."
+     (let ((system (gnu-triplet->nix-system system))
+           (runtime-system (gnu-triplet->nix-system runtime-system)))
+       (define (rewrite-input input)
+         (match input
+           ((label (? package? p) outputs ...)
+            (let ((selected (rewrite p)))
+              (if (eq? selected p) input (cons* label selected outputs))))
+           (_ input)))
+
+       (define (rewrite-native-input input)
+         (match input
+           ((label (? package? p) outputs ...)
+            (if (memq p consumers)
+                (cons* label (rewrite p) outputs)
+                input))
+           (_ input)))
+
+       (define rewrite
+         (mlambdaq (p)
+           (let ((selected (rewrite-package p)))
+             (if (memq p consumers)
+                 (package-with-compilation-system selected #:system system
+                                                  #:package-transform package-transform)
+                 selected))))
+
+       (define (rewrite-package p)
+         (let* ((p (or (assq-ref replacements p) p))
+                (original-inputs (package-inputs p))
+                (propagated (package-propagated-inputs p))
+                (original-replacement (package-replacement p)))
+           (if (and (equal? original-inputs (map rewrite-input original-inputs))
+                    (equal? propagated (map rewrite-input propagated))
+                    (eq? original-replacement
+                         (and original-replacement (rewrite original-replacement))))
+               p
+               (package
+                 (inherit p)
+                 (location (package-location p))
+                 ;; Retain context-sensitive upstream inputs until lowering.
+                 (inputs (map rewrite-input (package-inputs p)))
+                 (native-inputs
+                  (if (%current-target-system)
+                      (package-native-inputs p)
+                      (map rewrite-native-input (package-native-inputs p))))
+                 (propagated-inputs
+                  (map rewrite-input (package-propagated-inputs p)))
+                 (replacement (and=> (package-replacement p) rewrite))))))
+
+       (lambda (package)
+         (parameterize ((%current-system runtime-system) (%current-target-system #f))
+           (rewrite package)))))))
 
 ;; Keep recipe transformations inside an adapter: changing the arguments on
 ;; the outer package would leave the recipe captured by its lowerer unchanged.
