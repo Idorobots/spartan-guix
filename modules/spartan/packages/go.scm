@@ -7,8 +7,8 @@
 
 ;; Guix 2bc642182 sets GOBIN in setup-go-environment for native and cross
 ;; builds alike.  Go rejects `go install' of cross-compiled commands when GOBIN
-;; is set.  The build policy explicitly selects this helper for Prometheus Node
-;; Exporter cross-builds.  Selection is independent of cached dependency outputs.
+;; is set.  Consumers explicitly select this helper in their fallback callback.
+;; Selection is independent of cached dependency outputs.
 ;;
 ;; Keep the upstream native bag verbatim.  For a cross bag, let Go install via
 ;; GOPATH/bin/GOOS_GOARCH, then copy that directory to the output's bin before
@@ -22,12 +22,7 @@
 ;; itself also delegates native lowering unchanged, even when the same package
 ;; object is lowered natively, cross-compiled, and then lowered natively again.
 ;;
-;; Targeted exporter build and runtime check, from the channel checkout:
-;;   exporter=$(guix build -L modules --system=armhf-linux \
-;;     -f tests/runtime/node-exporter.scm)
-;;   python3 tests/runtime/node-exporter.py "$exporter/bin/node_exporter" linux/arm
-;; Use --system=aarch64-linux and linux/arm64 for AArch64.  Running target
-;; executables requires native or transparent emulated execution.
+;; Target command smoke checks are selected by the consuming OS/host policy.
 ;; tests/runtime/go-cross.scm explicitly opts its command fixture into this
 ;; helper and builds its unmodified library dependency with --no-substitutes.
 

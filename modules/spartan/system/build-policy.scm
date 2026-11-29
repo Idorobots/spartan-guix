@@ -7,10 +7,8 @@
   #:use-module (gnu services shepherd)
   #:use-module (gnu services ssh)
   #:use-module (gnu system)
-  #:use-module ((gnu packages admin) #:select (shepherd-0.10 shepherd-1.0 sudo))
-  #:use-module ((gnu packages guile) #:select (guile-readline))
+  #:use-module ((gnu packages guile) #:select (guile-3.0 guile-3.0-latest))
   #:use-module ((gnu packages package-management) #:select (guix))
-  #:use-module ((gnu packages ssh) #:select (guile-ssh))
   #:use-module ((guix config) #:select (%system))
   #:use-module (guix gexp)
   #:use-module (guix memoization)
@@ -18,11 +16,7 @@
   #:use-module (guix packages)
   #:use-module (guix records)
   #:use-module (guix utils)
-  #:use-module (spartan packages build-fixes)
-  #:use-module (spartan packages cortex-a53)
   #:use-module (spartan packages guile)
-  #:use-module (spartan packages guile-config)
-  #:use-module (spartan packages guile-snarf)
   #:use-module (spartan packages mixed)
   #:use-module (spartan services klipper)
   #:use-module (spartan services moonraker)
@@ -47,54 +41,49 @@
 (define %original-packages (make-weak-key-hash-table))
 
 (define* (make-build-policy #:key system (build-system %system)
-                           (cortex-a53? #f) (mixed-packages '()))
+                            (mixed-packages '())
+                            (package-transform (lambda (p system) p)))
   "Make an explicitly selected native-first OS build policy.
 SYSTEM is the OS output architecture; BUILD-SYSTEM is the runner architecture.
-MIXED-PACKAGES, Guile and its base consumers are cross-build roots on native-output
-misses.  Cortex-A53 is a required runtime fix, not a substitute-dependent fallback.
-Image tools use BUILD-SYSTEM with no runtime transformations."
+MIXED-PACKAGES are the explicit cross-build roots on native-output misses.
+PACKAGE-TRANSFORM takes a package and output system and must be idempotent.
+The same function forms native candidates and selected cross recipes, including
+Guile SDK and hardware corrections.  Image tools use it in their own build-system
+context; platform transforms must respect the package's effective output system."
   (let* ((system (gnu-triplet->nix-system system))
-         (build-system (gnu-triplet->nix-system build-system)))
-    (when (and cortex-a53? (not (string=? system "aarch64-linux")))
-      (error "Cortex-A53 policy requires aarch64-linux" system))
-    ;; Guix reaches GLib through slirp4netns.  Keep it native rather than
-    ;; entering the unsupported Python-package cross-introspection chain.
-    (let* ((consumers (append (list shepherd-0.10 shepherd-1.0
-                                   guile-ssh guile-readline sudo)
-                             mixed-packages))
-           (runtime
-           (make-mixed-compilation-rewriter
-            #:runtime-system system #:system build-system
-            #:guile-transform
-            (if cortex-a53?
-                (compose guile-with-cortex-a53-fix
-                         guile-with-native-snarf guile-with-native-config)
-                (compose guile-with-native-snarf guile-with-native-config))
-            #:consumers consumers)))
-      (call-with-values
-          (lambda ()
-            (make-native-first-package-mapper
-             package-build-fix
-             #:select-package
-             (lambda (p destination target)
-               ;; Dependencies reached only through native/implicit build inputs
-               ;; have not necessarily passed through the runtime rewriter yet.
-               ;; Match the original object before rewriting, just as at roots.
-               ;; Cross requests already have a compilation adapter's recipe.
-               (if (and (not target) (not (string=? system build-system))
-                        (string=? destination system)
-                        (memq p consumers))
-                   (runtime p)
-                   p))))
-        (lambda (fallback owns?)
-          (define (remember base selected)
-            (hashq-set! %original-packages selected base)
-            selected)
-          (%make-build-policy
-           system build-system
-           (memoize (lambda (p) (remember p (fallback (runtime p)))))
-           (memoize (lambda (p) (remember p (fallback p))))
-           owns?))))))
+         (build-system (gnu-triplet->nix-system build-system))
+         (guiles (filter (lambda (p) (memq p (list guile-3.0 guile-3.0-latest)))
+                         mixed-packages))
+         (consumers (lset-difference eq? mixed-packages guiles))
+         (runtime
+          (make-mixed-compilation-rewriter
+           #:runtime-system system #:system build-system
+           #:package-transform package-transform
+           #:guiles guiles
+           #:consumers consumers)))
+    (call-with-values
+        (lambda ()
+          (make-native-first-package-mapper
+           package-transform
+           #:select-package
+           (lambda (p destination target)
+             ;; Dependencies reached only through native/implicit build inputs
+             ;; have not necessarily passed through the runtime rewriter yet.
+             ;; Match the original object before rewriting, just as at roots.
+             ;; Cross requests already have a compilation adapter's recipe.
+             (if (and (not target) (not (string=? system build-system))
+                      (string=? destination system) (memq p mixed-packages))
+                 (runtime p)
+                 p))))
+      (lambda (rewrite owns?)
+        (define (remember base selected)
+          (hashq-set! %original-packages selected base)
+          selected)
+        (%make-build-policy
+         system build-system
+         (memoize (lambda (p) (remember p (rewrite (runtime p)))))
+         (memoize (lambda (p) (remember p (rewrite p))))
+         owns?)))))
 
 (define* (build-policy-package policy package #:key (role 'runtime))
   "Select PACKAGE under POLICY.  ROLE is runtime or build (image tooling)."

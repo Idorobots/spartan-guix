@@ -9,10 +9,7 @@
              (guix store)
              (guix utils)
              (ice-9 textual-ports)
-             (spartan packages build-fixes)
              (spartan packages go)
-             (spartan packages mixed)
-             (spartan system build-policy)
              (srfi srfi-1)
              (srfi srfi-64))
 
@@ -33,18 +30,10 @@
     (eval (gexp->approximate-sexp
            (keyword-argument
             (bag-arguments
-             (package->bag (package-build-fix prometheus-node-exporter
-                                             (gnu-triplet->nix-system target))
+              (package->bag (go-with-cross-install prometheus-node-exporter)
                            "x86_64-linux" target #:graft? #f))
             #:phases))
           (current-module))))
-
-(for-each
- (lambda (system)
-   (test-assert (string-append system ": native exporter retains the exact upstream recipe")
-     (parameterize ((%current-system system) (%current-target-system #f))
-       (eq? prometheus-node-exporter (package-build-fix prometheus-node-exporter system)))))
- '("x86_64-linux" "armhf-linux" "aarch64-linux"))
 
 (with-store store
   (let ((fixed (go-with-cross-install prometheus-node-exporter)))
@@ -89,21 +78,6 @@
                      (not (string=? "x86_64-linux" (gnu-triplet->nix-system target))))
                 (and (string-contains text "allow-cross-go-install") #t)))))
      '(#f "arm-linux-gnueabihf" #f "aarch64-linux-gnu" #f "x86_64-linux-gnu"))))
-
-(test-assert "the policy leaves unrelated Go packages unchanged during cross-compilation"
-  (parameterize ((%current-system "x86_64-linux") (%current-target-system "arm-linux-gnueabihf"))
-    (every
-     (lambda (base)
-       (let* ((fixed (package-build-fix base "armhf-linux"))
-              (bag (package->bag fixed "x86_64-linux" "arm-linux-gnueabihf" #:graft? #f)))
-         (and (eq? base fixed)
-              (not (string-contains (object->string (bag-arguments bag))
-                                    "allow-cross-go-install")))))
-     (list (package (inherit prometheus-node-exporter)
-             (name "go-unrelated-library")
-             (arguments (list #:import-path "example.org/library" #:skip-build? #t)))
-           (package (inherit prometheus-node-exporter)
-             (name "another-go-command"))))))
 
 (test-assert "source-only recipes can remove build and setup phases"
   (every
@@ -162,25 +136,10 @@
 
 (test-assert "the fallback preserves exporter version flags, embed files and source policy"
   (parameterize ((%current-system "x86_64-linux") (%current-target-system "arm-linux-gnueabihf"))
-    (let ((fixed (package-build-fix prometheus-node-exporter "armhf-linux")))
+    (let ((fixed (go-with-cross-install prometheus-node-exporter)))
       (every (lambda (key)
                (equal? (argument prometheus-node-exporter key) (argument fixed key)))
              '(#:build-flags #:embed-files #:install-source? #:import-path)))))
-
-(for-each
- (lambda (available?)
-   (test-assert (if available? "a native substitute hit bypasses the cross-only fix"
-                             "a mixed-compilation miss selects the corrected cross phases")
-     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const available?)))
-       (let* ((policy (make-build-policy #:system "armhf-linux" #:build-system "x86_64-linux"
-                                        #:mixed-packages (list prometheus-node-exporter)))
-              (bag (package->bag (build-policy-package policy prometheus-node-exporter)
-                                "armhf-linux" #f #:graft? #f))
-              (text (object->string (bag-arguments bag))))
-         (and (string=? (if available? "armhf-linux" "x86_64-linux") (bag-system bag))
-              (equal? (if available? #f "arm-linux-gnueabihf") (bag-target bag))
-              (eq? (not available?) (and (string-contains text "allow-cross-go-install") #t)))))))
- '(#t #f))
 
 (define runner (test-runner-current))
 (test-end "go-cross-install")

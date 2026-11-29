@@ -7,12 +7,10 @@
              ((gnu packages fonts) #:select (font-gnu-unifont))
              (gnu packages glib)
              (gnu packages gnupg)
-             ((gnu packages golang-web) #:select (go-github-com-hashicorp-go-sockaddr))
              ((gnu packages gtk) #:select (pango))
              (gnu packages guile)
              (gnu packages linux)
              ((gnu packages package-management) #:select (guix))
-             (gnu packages python-xyz)
              (gnu packages xml)
              (gnu services shepherd)
              (gnu system image)
@@ -36,6 +34,32 @@
 (define (a53-flags? p system)
   (parameterize ((%current-system system) (%current-target-system #f))
     (string-contains (object->string (package-arguments p)) "--fix-cortex-a53-843419")))
+
+(for-each
+ (lambda (transform system cortex?)
+   (for-each
+    (lambda (base)
+      (for-each
+       (lambda (cross?)
+         (test-assert
+             (string-append system (if cortex? " Cortex-A53" "") " Guile "
+                            (package-version base) (if cross? " cross" " native")
+                            ": one idempotent transform selects SDK and linker corrections")
+           (parameterize ((%current-system (if cross? "x86_64-linux" system))
+                          (%current-target-system
+                           (and cross? (if (string=? system "armhf-linux")
+                                           "arm-linux-gnueabihf" "aarch64-linux-gnu"))))
+             (let* ((fixed (transform base system))
+                    (text (object->string (package-arguments fixed))))
+               (and (eq? fixed (transform fixed system))
+                    (eq? cortex? (and (string-contains text "--fix-cortex-a53-843419") #t))
+                    (eq? cross? (and (string-contains text "use-native-sdk-preprocessor") #t))
+                    (eq? cross? (and (string-contains text "use-native-sdk-pkg-config") #t))
+                    (not (string-contains text "--disable-jit")))))))
+       '(#f #t)))
+    (list guile-3.0 guile-3.0-latest)))
+ (list armhf-package-transform aarch64-package-transform aarch64-cortex-a53-package-transform)
+ '("armhf-linux" "aarch64-linux" "aarch64-linux") '(#f #f #t))
 
 (test-assert "Pi 3 kernel native hit keeps the upstream derivation under the active OS policy"
   (let* ((base (@ (nongnu packages linux) linux-arm64-generic))
@@ -111,19 +135,28 @@
 
 (test-assert "ARM-only fixes do not alter AArch64 or x86 recipes"
   (every (lambda (p)
-           (and (not (eq? p (package-build-fix p "armhf-linux")))
-                (eq? p (package-build-fix p "aarch64-linux"))
-                (eq? p (package-build-fix p "x86_64-linux"))))
-          (list libgpg-error linux-pam dbus glib python-trio kbd
-                go-github-com-hashicorp-go-sockaddr)))
+            (and (not (eq? p (armhf-package-transform p "armhf-linux")))
+                 (eq? p (armhf-package-transform p "aarch64-linux"))
+                 (eq? p (armhf-package-transform p "x86_64-linux"))))
+          (list libgpg-error linux-pam glib kbd)))
+
+(test-assert "platform transforms never duplicate recipe flags, phases or source patches"
+  (every
+   (lambda (transform system)
+     (every (lambda (base)
+              (let ((fixed (transform base system)))
+                (eq? fixed (transform fixed system))))
+            (list kbd glib pango libgpg-error)))
+   (list armhf-package-transform aarch64-package-transform aarch64-cortex-a53-package-transform)
+   '("armhf-linux" "aarch64-linux" "aarch64-linux")))
 
 (test-assert "common sandbox and test fallbacks retain their fixes"
   (and (string-contains (object->string
-                        (package-arguments (package-build-fix sudo "armhf-linux")))
+                        (package-arguments (armhf-package-transform sudo "armhf-linux")))
                        "--enable-tmpfiles.d=/tmp/dummy")
        (string-contains
         (object->string
-         (package-arguments (package-build-fix gobject-introspection "x86_64-linux")))
+         (package-arguments (aarch64-package-transform gobject-introspection "x86_64-linux")))
          "-Dlibdir=lib")))
 
 ;; Inspect the generated builder, not the outer lazy wrapper's arguments.  A
@@ -150,10 +183,11 @@
  (lambda (base)
    (for-each
     (lambda (system policy)
-      (test-equal (string-append system ": a " (package-name base)
-                                 " native hit keeps its upstream derivation")
+    (test-equal (string-append system ": a " (package-name base)
+                                 " native hit uses the platform-transformed candidate")
         (with-store store
-          (derivation-file-name (package-derivation store base system #:graft? #f)))
+          (derivation-file-name
+           (package-derivation store (armhf-package-transform base system) system #:graft? #f)))
         (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
           (with-store store
             (derivation-file-name
@@ -161,7 +195,7 @@
     '("armhf-linux" "aarch64-linux")
     (list (make-raspberry-pi-build-policy #:system "armhf-linux")
           (make-raspberry-pi-build-policy #:system "aarch64-linux"))))
- (list kbd go-github-com-hashicorp-go-sockaddr))
+ (list kbd))
 
 (for-each
  (lambda (system policy)
@@ -183,9 +217,10 @@
 
 (for-each
  (lambda (system policy)
-   (test-equal (string-append system ": a Pango native hit keeps its upstream derivation")
+    (test-equal (string-append system ": a Pango native hit uses the transformed candidate")
      (with-store store
-       (derivation-file-name (package-derivation store pango system #:graft? #f)))
+        (derivation-file-name
+         (package-derivation store (aarch64-package-transform pango system) system #:graft? #f)))
      (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
        (with-store store
          (derivation-file-name

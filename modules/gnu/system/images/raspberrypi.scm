@@ -1,6 +1,9 @@
 (define-module (gnu system images raspberrypi)
   #:use-module (gnu bootloader)
   #:use-module (gnu image)
+  #:use-module ((gnu packages admin) #:select (shepherd-0.10 shepherd-1.0 sudo))
+  #:use-module ((gnu packages guile) #:select (guile-3.0 guile-3.0-latest guile-readline))
+  #:use-module ((gnu packages ssh) #:select (guile-ssh))
   #:use-module (gnu services)
   #:use-module (gnu services base)
   #:use-module (gnu services networking)
@@ -11,8 +14,10 @@
   #:use-module ((guix config) #:select (%system))
   #:use-module (guix gexp)
   #:use-module (guix platforms arm)
+  #:use-module (guix utils)
   #:use-module (nongnu packages linux)
   #:use-module (spartan bootloader raspberrypi)
+  #:use-module (spartan packages build-fixes)
   #:use-module (spartan packages firmware)
   #:use-module (spartan packages raspberrypi)
   #:use-module (spartan system build-policy)
@@ -42,12 +47,28 @@
 
 (define* (make-raspberry-pi-build-policy #:key (system "aarch64-linux")
                                        (build-system %system) (cortex-a53? #f)
-                                       (mixed-packages '()))
-  (make-build-policy
-   #:system system #:build-system build-system #:cortex-a53? cortex-a53?
-   #:mixed-packages (append (list linux-rpi2 linux-arm64-generic
-                                 linux-firmware-uncompressed)
-                           mixed-packages)))
+                                       (mixed-packages '())
+                                       (package-transform (lambda (p system) p)))
+  "Select the board's package transform, extended by the host transform."
+  (when (and cortex-a53?
+             (not (string=? (gnu-triplet->nix-system system) "aarch64-linux")))
+    (error "Cortex-A53 policy requires aarch64-linux" system))
+  (let ((platform-transform
+         (cond (cortex-a53? aarch64-cortex-a53-package-transform)
+               ((string=? (gnu-triplet->nix-system system) "armhf-linux")
+                armhf-package-transform)
+               (else aarch64-package-transform))))
+    (make-build-policy
+     #:system system #:build-system build-system
+     #:package-transform
+     (lambda (p destination)
+       (package-transform (platform-transform p destination) destination))
+     #:mixed-packages (append (list guile-3.0 guile-3.0-latest
+                                   shepherd-0.10 shepherd-1.0
+                                   guile-ssh guile-readline sudo
+                                   linux-rpi2 linux-arm64-generic
+                                   linux-firmware-uncompressed)
+                              mixed-packages))))
 
 ;; The Pi OS policies keep GLib (including glib-minimal), Avahi and Guix native.
 ;; GLib/Avahi cannot use mixed compilation with the pinned cross-introspection

@@ -15,23 +15,27 @@
 
 (define make-mixed-compilation-rewriter
   (memoize
-   (lambda* (#:key (guile-transform identity) (replacements '()) (system %system)
+   (lambda* (#:key (replacements '()) (system %system)
                   (runtime-system "aarch64-linux")
+                  (package-transform (lambda (p system) p))
+                  (guiles (list guile-3.0 guile-3.0-latest))
                   (consumers %selective-consumers))
      "Return a mixed-compilation rewriter for RUNTIME-SYSTEM packages.
 Compile selected packages on SYSTEM when their native outputs are unavailable.
-Apply GUILE-TRANSFORM to each upstream Guile recipe before adaptation.  Apply
+Apply PACKAGE-TRANSFORM to native candidates and cross recipes for selected
+GUILES and CONSUMERS.  It takes a package and its output system.  Apply
 REPLACEMENTS as recipe variants, rewriting their runtime dependencies too.
 No hardware or SDK fixes are enabled by default.  Native inputs selected as
 CONSUMERS are adapted as well; unrelated build-only tools remain upstream.
 CONSUMERS selects the packages to adapt, after recipe rewriting."
      (let ((system (gnu-triplet->nix-system system))
            (runtime-system (gnu-triplet->nix-system runtime-system)))
-       (define guiles
+       (define routed-guiles
          (map (lambda (base)
-                (cons base (package-with-compilation-system
-                            (guile-transform base) #:system system)))
-              (list guile-3.0 guile-3.0-latest)))
+                (cons base
+                      (package-with-compilation-system
+                       base #:system system #:package-transform package-transform)))
+              guiles))
 
        (define (rewrite-input input)
          (match input
@@ -46,7 +50,7 @@ CONSUMERS selects the packages to adapt, after recipe rewriting."
          ;; without descending into unrelated build-only tools.
          (match input
            ((label (? package? p) outputs ...)
-            (let ((selected (or (assq-ref guiles p)
+            (let ((selected (or (assq-ref routed-guiles p)
                                 (and (memq p consumers)
                                      (rewrite p)))))
               (if selected (cons* label selected outputs) input)))
@@ -58,11 +62,12 @@ CONSUMERS selects the packages to adapt, after recipe rewriting."
            ;; underlying recipe and re-evaluates it in the build context.
            (let ((selected (rewrite-package p)))
              (if (memq p consumers)
-                 (package-with-compilation-system selected #:system system)
+                  (package-with-compilation-system selected #:system system
+                                                   #:package-transform package-transform)
                  selected))))
 
        (define (rewrite-package p)
-         (or (assq-ref guiles p)
+         (or (assq-ref routed-guiles p)
              (let* ((p (or (assq-ref replacements p) p))
                     (original-inputs (package-inputs p))
                     (propagated (package-propagated-inputs p))

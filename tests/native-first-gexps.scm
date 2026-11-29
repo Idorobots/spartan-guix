@@ -53,7 +53,7 @@
                                 #~(begin #$(file-append child "/payload")
                                          #+child (mkdir #$output)))))))
           (parameterize ((available? (lambda (p candidate system)
-                                       (and child-hit? (eq? p child)))))
+                                       (and child-hit? (eq? p fixed)))))
             (call-with-values
                 (lambda ()
                   (make-native-first-package-mapper
@@ -68,7 +68,7 @@
                                                 (if cross? "armhf-linux" "x86_64-linux")
                                                 #:graft? #f))
                        (inputs (map derivation-input-path (derivation-inputs drv)))
-                       (native (package-derivation store (if child-hit? child fixed)
+                       (native (package-derivation store fixed
                                                    "x86_64-linux" #:graft? #f))
                        (runtime (if cross?
                                     (package-cross-derivation store fixed

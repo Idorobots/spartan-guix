@@ -3,20 +3,40 @@
   #:use-module (guix gexp)
   #:use-module (guix packages)
   #:use-module (guix utils)
-  #:use-module (spartan packages go)
-  #:export (package-build-fix))
+  #:use-module (spartan packages cortex-a53)
+  #:use-module (spartan packages guile-config)
+  #:use-module (spartan packages guile-snarf)
+  #:export (armhf-package-transform
+            aarch64-package-transform
+            aarch64-cortex-a53-package-transform))
 
-;; Source-build fallbacks for Guix 2bc642182.  These procedures do no store I/O:
-;; the build policy checks the original candidate before calling them.
-(define (package-build-fix base system)
+;; A recipe can be visited as a native candidate and as a cross recipe.  Keep
+;; transforms idempotent without duplicating flags, phases, inputs or patches.
+;; Properties do not change derivations; the context-sensitive SDK fields stay
+;; deferred and are evaluated in the eventual native/cross build context.
+(define (transform-once key transform base system)
+  (let ((key (cons key system)))
+    (if (member key (or (assq-ref (package-properties base) 'spartan-transforms) '()))
+        base
+        (let ((selected (transform base system)))
+          (if (eq? selected base)
+              base
+              (package/inherit selected
+                (properties
+                 (acons 'spartan-transforms
+                        (cons key (or (assq-ref (package-properties selected) 'spartan-transforms) '()))
+                        (package-properties selected)))))))))
+
+(define (base-package-transform base system)
+  (transform-once 'base base-package-fix base system))
+
+(define (base-package-fix base system)
   (define (is? name version)
     (and (string=? (package-name base) name)
          (string=? (package-version base) version)))
-  (define armhf? (string=? system "armhf-linux"))
   (cond
-   ((and (%current-target-system)
-         (is? "prometheus-node-exporter" "1.10.2"))
-    (go-with-cross-install base))
+   ((string=? (package-name base) "guile")
+    (guile-with-native-snarf (guile-with-native-config base)))
    ((is? "guile-avahi" "0.4.1")
     ;; Every test requires an external, already-running Avahi daemon.
     (package/inherit base
@@ -28,7 +48,50 @@
     (package/inherit base
       (native-inputs (cons (list "gettext" gettext-minimal)
                            (package-native-inputs base)))))
-   ((and armhf? (is? "kbd" "2.5.1"))
+   ((or (is? "harfbuzz" "11.4.4")
+        (is? "cairo" "1.18.4")
+        (is? "pango" "1.57.1")
+        (is? "gobject-introspection" "1.86.0"))
+    ;; Native documentation tools in the base OS graph need these too, including
+    ;; x86 tools in an ARM image.  Use the package's effective output platform.
+    (package/inherit base
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:configure-flags flags #~'()) #~(cons "-Dlibdir=lib" #$flags))))))
+   ((is? "sudo" "1.9.17p1")
+    (package/inherit base
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:configure-flags flags #~'())
+          #~(cons "--enable-tmpfiles.d=/tmp/dummy" #$flags))))))
+   ((string=? (package-name base) "guile-ssh")
+    (package/inherit base
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:parallel-tests? _ #t) #f)))))
+   (else base)))
+
+(define (aarch64-package-transform base system)
+  (base-package-transform base system))
+
+(define (aarch64-cortex-a53-package-transform base system)
+  (let ((base (aarch64-package-transform base system)))
+    (if (and (string=? system "aarch64-linux")
+             (string=? (package-name base) "guile"))
+        (transform-once 'cortex-a53
+                        (lambda (p system) (guile-with-cortex-a53-fix p)) base system)
+        base)))
+
+(define (armhf-package-transform base system)
+  (transform-once 'armhf armhf-package-fix (base-package-transform base system) system))
+
+(define (armhf-package-fix base system)
+  (define (is? name version)
+    (and (string=? system "armhf-linux")
+         (string=? (package-name base) name)
+         (string=? (package-version base) version)))
+  (cond
+   ((is? "kbd" "2.5.1")
     ;; scandir's 32-bit directory offsets can overflow on the build filesystem,
     ;; breaking keymap lookup and its tests.  Use the large-file API throughout
     ;; the package instead of disabling the directory-search tests.
@@ -37,7 +100,7 @@
        (substitute-keyword-arguments (package-arguments base)
          ((#:configure-flags flags #~'())
           #~(cons "CPPFLAGS=-D_FILE_OFFSET_BITS=64" #$flags))))))
-   ((and armhf? (is? "glib" "2.86.0"))
+   ((is? "glib" "2.86.0")
     (package/inherit base
       (arguments
        (substitute-keyword-arguments (package-arguments base)
@@ -55,56 +118,13 @@
                                  "gio/tests/gsubprocess.c")
                     (("[ \t]*g_test_add_func.*\"/(thread/thread4|thread_pool/pool_fail|gsubprocess/exit-status/trapped)\".*;")
                      ""))))))))))
-   ((or (is? "harfbuzz" "11.4.4")
-        (is? "cairo" "1.18.4")
-        (is? "pango" "1.57.1")
-        (is? "gobject-introspection" "1.86.0")
-        (and armhf?
-             (or (is? "linux-pam" "1.7.2")
-                 (is? "dbus" "1.16.2"))))
+   ((is? "linux-pam" "1.7.2")
     ;; Meson's host-dependent lib64 default disagrees with Guix's RUNPATH.
     (package/inherit base
       (arguments
        (substitute-keyword-arguments (package-arguments base)
          ((#:configure-flags flags #~'()) #~(cons "-Dlibdir=lib" #$flags))))))
-   ((is? "sudo" "1.9.17p1")
-    (package/inherit base
-      (arguments
-       (substitute-keyword-arguments (package-arguments base)
-         ((#:configure-flags flags #~'())
-          #~(cons "--enable-tmpfiles.d=/tmp/dummy" #$flags))))))
-   ((string=? (package-name base) "guile-ssh")
-    (package/inherit base
-      (arguments
-       (substitute-keyword-arguments (package-arguments base)
-         ((#:parallel-tests? _ #t) #f)))))
-   ((and armhf? (is? "elogind" "257.14"))
-    ;; User-mode ARM emulation cannot faithfully implement these clone tests.
-    (package/inherit base
-      (arguments
-       (substitute-keyword-arguments (package-arguments base)
-         ((#:phases phases #~%standard-phases)
-          #~(modify-phases #$phases
-              (add-after 'unpack 'skip-qemu-incompatible-tests
-                (lambda _
-                  (substitute* '("src/test/test-process-util.c"
-                                 "src/test/test-raw-clone.c")
-                    (("DEFINE_TEST_MAIN_WITH_INTRO\\(LOG_INFO, intro\\);")
-                     "int main(void) { return 77; }")
-                    (("DEFINE_TEST_MAIN\\(LOG_INFO\\);")
-                     "int main(void) { return 77; }"))))))))))
-   ((and armhf? (is? "go-github-com-hashicorp-go-sockaddr" "1.0.7"))
-    ;; The test suite's untyped integer constants overflow on 32-bit Go.
-    (package/inherit base
-      (source
-       (origin (inherit (package-source base))
-         (patches
-          (append (origin-patches (package-source base))
-                  (list (local-file
-                         (canonicalize-path
-                          (search-path %load-path
-                                       "spartan/patches/go-sockaddr-32bit-tests.patch"))))))))))
-   ((and armhf? (is? "libgpg-error" "1.61"))
+   ((is? "libgpg-error" "1.61")
     ;; ARM hard float has no wider long double: LDBL_MAX equals DBL_MAX.
     (package/inherit base
       (source
@@ -115,14 +135,4 @@
                          (canonicalize-path
                           (search-path %load-path
                                        "spartan/patches/libgpg-error-armhf-t-printf.patch"))))))))))
-   ((and armhf? (is? "python-trio" "0.33.0"))
-    (package/inherit base
-      (source
-       (origin (inherit (package-source base))
-         (patches
-          (append (origin-patches (package-source base))
-                  (list (local-file
-                         (canonicalize-path
-                          (search-path %load-path
-                                       "spartan/patches/python-trio-socket-capabilities.patch"))))))))))
    (else base)))

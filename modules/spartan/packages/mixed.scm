@@ -25,6 +25,7 @@
 ;; the outer package would leave the recipe captured by its lowerer unchanged.
 (define %compilation-packages (make-weak-key-hash-table))
 (define %compilation-fallbacks (make-weak-key-hash-table))
+(define %compilation-transforms (make-weak-key-hash-table))
 
 ;; A fallback bag can reference packages only through its builder gexps (for
 ;; example Linux-PAM's configure flags capture an upstream DocBook file-append).
@@ -113,7 +114,9 @@
   (match (hashq-ref %compilation-packages package)
     ((base . system)
      (package-with-compilation-system
-      (map-compilation-package transform base) #:system system
+       (map-compilation-package transform base) #:system system
+       #:package-transform (or (hashq-ref %compilation-transforms package)
+                               (lambda (p system) p))
       #:fallback (or (hashq-ref %compilation-fallbacks package) identity)))
     (#f (transform package))))
 
@@ -168,8 +171,9 @@ platform.  This keeps recipe fixes inside the lowerer's captured recipe."
                                           #:key (select-package
                                                  (lambda (p system target) p)))
   "Return two procedures: a lazy native-first mapper and its ownership predicate.
-TRANSFORM takes a recipe and its output system.  An exact native hit retains the
-entire original graph.  Only a miss visits explicit and implicit fallback inputs.
+TRANSFORM takes a recipe and its output system and forms the eligible native
+candidate or cross recipe.  It must be idempotent.  An exact native hit
+retains that candidate's entire graph.  Only a miss visits fallback inputs.
 Compilation adapters are retained, so each input is selected in its own eventual
 native/cross context, rather than the enclosing image's architecture.
 SELECT-PACKAGE may select an adapter for a newly encountered fallback dependency;
@@ -215,9 +219,8 @@ it runs only after the original native-output check misses."
      ;; Leave package-valued arguments such as #:guile to the build system.
      ((and (not (package? object)) (file-like? object)) (scoped-input object))
      (else object)))
-  (define (fallback base system target)
-    (let* ((fixed (transform base (gnu-triplet->nix-system (or target system))))
-           (bs (package-build-system fixed)))
+  (define (map-inputs fixed)
+    (let ((bs (package-build-system fixed)))
       (define (lower . args)
         (let ((lowered (apply (build-system-lower bs) args)))
           (bag
@@ -244,28 +247,33 @@ it runs only after the original native-output check misses."
                 (lambda (system target)
                   (parameterize ((%current-system system)
                                  (%current-target-system target))
-                    (if (and (not target)
-                             (native-package-outputs-available? base system))
-                        base
-                         (let ((selected (select-package base system target)))
-                           (if (eq? base selected)
-                               (fallback base system target)
-                               (rewrite selected))))))))
+                    (let ((candidate
+                           (transform base
+                                                 (gnu-triplet->nix-system
+                                                  (or target system)))))
+                      (if (and (not target)
+                               (native-package-outputs-available? candidate system))
+                          candidate
+                          (let ((selected (select-package base system target)))
+                            (if (eq? base selected)
+                                (map-inputs candidate)
+                                (rewrite selected)))))))))
              (define selected
                (if adapter
                    ;; Keep the original candidate outside the fallback adapter.
                    ;; Inheriting a captured lowerer and changing its propagated
                    ;; fields would otherwise change profile metadata but not
                    ;; the actual bag, hiding incompatible native library paths.
-                   (package-with-compilation-system (car adapter)
-                                                    #:system (cdr adapter)
+                    (package-with-compilation-system (car adapter)
+                                                     #:system (cdr adapter)
+                                                     #:package-transform transform
                                                     #:fallback rewrite)
                    (package
                      (inherit base)
                      (build-system
                       (build-system
                         (name 'native-first)
-                        (description "Select original native outputs before source-build fixes")
+                         (description "Select transformed native outputs before compilation")
                         (lower
                          (lambda* (name #:key system target #:allow-other-keys)
                            (package->bag (choose system target) system target
@@ -338,58 +346,80 @@ native hit."
 
 (define package-with-compilation-system
   (memoize
-   (lambda* (base #:key (system %system) (fallback identity))
+   (lambda* (base #:key (system %system) (fallback identity)
+                  (package-transform (lambda (p system) p)))
      "Prefer BASE's native outputs when local or substitutable, otherwise compile
 on SYSTEM, defaulting to the Guix runner's native platform.  Determine the output
 platform during lowering; same-platform compilation selection needs no query.
-FALLBACK receives the routed recipe only on a miss or a same-platform request;
-it may independently select source-build fixes.  Availability decisions are lazy
-and memoized in memory.  Required recipe changes precede adaptation.  Preserve
-original output paths without copying contents."
+PACKAGE-TRANSFORM takes a package and output system.  The same idempotent function
+forms native candidates and selected compilation recipes.  FALLBACK routes the
+transformed recipe's inputs on a miss or same-platform request.  Availability
+decisions are lazy and memoized.  Preserve output paths without copying."
      (let ((fallback-system (gnu-triplet->nix-system system)))
        (define (route-input input)
          (match input
            ((label (? package? dependency) outputs ...)
             (cons* label
                    (package-with-compilation-system
-                    dependency #:system fallback-system #:fallback fallback)
+                     dependency #:system fallback-system #:fallback fallback
+                     #:package-transform package-transform)
                    outputs))
            (_ input)))
 
        ;; The bag and profiles must use the same propagated library choices.
        ;; In particular, Guile and Readline copy the same library list upstream;
        ;; route it once here rather than force cross copies only in metadata.
-       (define candidate
+        (define candidate
          (package
            (inherit base)
            (location (package-location base))
            (replacement (package-replacement base))
-           (propagated-inputs (map route-input (package-propagated-inputs base)))))
+            (propagated-inputs (map route-input (package-propagated-inputs base)))))
+
+        (define native-candidate
+          (memoize
+           (lambda (destination)
+             (parameterize ((%current-system destination) (%current-target-system #f))
+               (let ((fixed (package-transform base destination)))
+                 (cons fixed
+                       (package/inherit fixed
+                         (propagated-inputs
+                          (map route-input (package-propagated-inputs fixed))))))))))
 
        (define selection-for
          (memoize
           (lambda (destination)
             (cond
              ((string=? fallback-system destination) (cons destination #f))
-             (((%native-outputs-available?) base candidate destination)
+             (((%native-outputs-available?) (car (native-candidate destination))
+                                           (cdr (native-candidate destination)) destination)
               (cons destination #t))
              (else (cons fallback-system #f))))))
 
        (define (recipe-for destination)
-         (if (cdr (selection-for destination)) candidate (fallback candidate)))
+          (if (cdr (selection-for destination))
+              (cdr (native-candidate destination))
+              (fallback (package-transform candidate destination))))
 
-       (define* (lower name #:key system target #:allow-other-keys)
-         (let* ((destination (gnu-triplet->nix-system (or target system)))
-                (compilation-system (car (selection-for destination))))
-           ;; Check the exact native candidate before applying a cross override.
-           (package->bag (recipe-for destination) compilation-system
-                         (compilation-target compilation-system system target)
-                         #:graft? #f)))
+        (define* (lower name #:key system target #:allow-other-keys)
+          (let* ((destination (gnu-triplet->nix-system (or target system)))
+                 (compilation-system (car (selection-for destination)))
+                 (target (compilation-target compilation-system system target)))
+            ;; The callback itself, as well as its deferred fields, must see the
+            ;; chosen compilation context rather than the caller's native one.
+            (parameterize ((%current-system compilation-system)
+                           (%current-target-system target))
+              (package->bag (recipe-for destination) compilation-system target
+                            #:graft? #f))))
 
        (define adapted
          (package
            (inherit candidate)
-           (location (package-location base))
+            (location (package-location base))
+            (arguments
+             (package-arguments
+              (package-transform base (gnu-triplet->nix-system
+                                       (or (%current-target-system) (%current-system))))))
            (build-system
             (build-system
               (name 'mixed-compilation)
@@ -418,7 +448,8 @@ original output paths without copying contents."
                        (lambda (replacement)
                          (package-with-compilation-system
                           replacement #:system fallback-system
-                          #:fallback fallback))))))))
+                           #:fallback fallback #:package-transform package-transform))))))))
        (hashq-set! %compilation-packages adapted (cons base fallback-system))
-       (hashq-set! %compilation-fallbacks adapted fallback)
+        (hashq-set! %compilation-fallbacks adapted fallback)
+        (hashq-set! %compilation-transforms adapted package-transform)
        adapted))))

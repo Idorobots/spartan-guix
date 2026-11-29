@@ -31,11 +31,13 @@
 (define available? (@@ (spartan packages mixed) %native-outputs-available?))
 (available? (const #f))
 (define sdk-fixes (compose guile-with-native-snarf guile-with-native-config))
+(define (sdk-transform p system)
+  (if (string=? (package-name p) "guile") (sdk-fixes p) p))
 (define consumers (list shepherd-0.10 shepherd-1.0 guile-ssh guile-readline))
 (define selected (append (list guile-3.0 guile-3.0-latest) consumers))
 (define (rewriter runtime system)
   (make-mixed-compilation-rewriter #:runtime-system runtime #:system system
-                               #:guile-transform sdk-fixes))
+                               #:package-transform sdk-transform))
 
 (for-each
  (lambda (runtime)
@@ -65,7 +67,7 @@
          ;; A fresh transform supplies independent adapter identities/decisions.
          (let ((rewrite (make-mixed-compilation-rewriter
                          #:runtime-system runtime #:system "x86_64-linux"
-                         #:guile-transform (lambda (p) (package (inherit p))))))
+                         #:package-transform (lambda (p system) (package (inherit p))))))
            (every (lambda (base)
                     (let ((bag (package->bag (rewrite base) runtime #f)))
                       (and (string=? runtime (bag-system bag)) (not (bag-target bag)))))

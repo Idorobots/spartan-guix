@@ -20,14 +20,13 @@ services.
 |--------+---------+---------|
 | =(spartan packages klipper)= | =klipper= | Klipper host software, MCU sources and flashing tools. |
 | =(spartan packages moonraker)= | =moonraker= | HTTP/WebSocket API for Klipper, with Shepherd integration. |
+| =(spartan packages moonraker)= | =python-streaming-form-data= | Incremental uploads. |
+| =(spartan packages moonraker)= | =python-preprocess-cancellation= | G-code object markers. |
+| =(spartan packages moonraker)= | =python-periphery= | Linux peripheral I/O. |
 | =(spartan packages moonraker-provider-shepherd)= | =moonraker-provider-shepherd= | MIT-licensed provider, policy-limited Guile helper and Moonraker compatibility patch. |
 | =(spartan packages mainsail)= | =mainsail= | Official pre-built Mainsail web interface. |
 | =(spartan packages nut)= | =nut= | UPS drivers, =upsd= and command-line clients. |
 | =(spartan packages spartan-sensor-mesh)= | =spartan-sensor-mesh=, =spartan-sensor-mesh-ui= | JVM agent and matching web interface. |
-
-=(spartan packages moonraker)= also provides =python-streaming-form-data=
-(incremental uploads), =python-preprocess-cancellation= (G-code object markers)
-and =python-periphery= (Linux peripheral I/O).
 
 *** Firmware & Device support
 | Module                        | Package                         | Purpose                                                                                                   |
@@ -71,25 +70,9 @@ filesystems are outside its scope.
 
 *** Compatibility packages
 
-These variants provide cross-build recipe fixes. Select the exported package
-in place of its upstream counterpart.
-
-| Module                           | Packages                                         | Purpose                                                                  |
-|----------------------------------+--------------------------------------------------+--------------------------------------------------------------------------|
-| =(spartan packages admin)=       | =htop/cross-fixed=                               | Process viewer with sensor dependencies.                                 |
-| =(spartan packages avahi)=       | =guile-avahi/without-daemon-tests=               | Guile Avahi bindings for builds without a running daemon.                |
-| =(spartan packages compression)= | =libcbor/cross-fixed=                            | CBOR encoding and decoding library.                                      |
-| =(spartan packages dns)=         | =isc-bind/cross-fixed=                           | BIND DNS server and utilities.                                           |
-| =(spartan packages groff)=       | =groff/cross-fixed=, =groff-minimal/cross-fixed= | Full and minimal document formatters.                                    |
-| =(spartan packages gtk)=         | =pango/cross-fixed=                              | Text rendering for C consumers; omits introspection metadata.            |
-| =(spartan packages linux)=       | =alsa-lib/cross-fixed=, =alsa-utils/cross-fixed= | ALSA audio library, utilities and udev rules.                            |
-| =(spartan packages linux)=       | =lm-sensors/cross-fixed=                         | Hardware sensor tools and libraries.                                     |
-| =(spartan packages maths)=       | =gnuplot/cross-fixed=                            | Plotting and graph generation.                                           |
-| =(spartan packages ntp)=         | =ntp/cross-fixed=, =openntpd/cross-fixed=        | Clock synchronization; reference NTP retains its HTTPS leap-file helper. |
-| =(spartan packages perl)=        | =perl/cross-fixed=                               | Perl interpreter and headers for XS extensions.                          |
-| =(spartan packages rrdtool)=     | =rrdtool/cross-fixed=                            | Time-series storage and graphs, including Perl bindings.                 |
-| =(spartan packages tls)=         | =perl-net-ssleay/cross-fixed=                    | Perl OpenSSL bindings.                                                   |
-| =(spartan packages openjdk)=     | =openjdk-armhf=                                  | ARM Hard Float compatible OpenJDK package.                               |
+| Module | Package | Purpose |
+|--------+---------+---------|
+| =(spartan packages openjdk)= | =openjdk-armhf= | ARM hard-float JRE used by Spartan Sensor Mesh. |
 
 ** Seeed Studio 7-inch HDMI display
 
@@ -450,8 +433,13 @@ The baselines explicitly select a policy from =(spartan system build-policy)=.
 Image assembly, including Guile, filesystem tools, =genimage= and QEMU, runs on
 the build host. The embedded OS remains a native target graph: ordinary ARM
 packages need target execution through a native builder, offloading or emulation.
-The kernel, uncompressed firmware, both Guile versions, Shepherd, Guile-SSH,
-Guile-Readline, sudo and explicitly added packages select cross-build roots.
+The board explicitly selects its mixed-compilation roots:
+
+| Packages | Purpose |
+|----------+---------|
+| Board kernel and =linux-firmware-uncompressed= | Boot and device support. |
+| Both Guile versions, Shepherd, Guile-SSH, Guile-Readline and sudo | Base system and Guile runtime consumers. |
+| Host-selected packages | Additional mixed-compilation roots from the consuming configuration. |
 
 Extend a host after adding its services:
 
@@ -460,19 +448,22 @@ Extend a host after adding its services:
 (with-build-policy my-pi-os
   (make-raspberry-pi-build-policy
    #:system "armhf-linux"
-   #:mixed-packages (list nut)))
+   #:mixed-packages (list nut)
+   #:package-transform my-host-package-transform))
 #+end_src
 
 Use =#:system "aarch64-linux"= with =#:cortex-a53? #t= for Pi 3, and leave
 =#:cortex-a53?= false for Pi 4. =#:build-system= defaults to the runner's native
 Guix platform, independently of the command's =--system=. Replacing a policy
 on an inherited OS replaces the previous board selection, without stacking it.
+The optional host transform takes =(package output-system)= and returns a recipe;
+it composes after the board's platform transform.
 
-The policy checks exact native outputs before applying source-build fallbacks.
-A hit preserves the candidate's whole dependency graph. A miss lazily fixes and
-maps explicit/implicit dependencies in their actual compilation context. Required
-runtime changes, including the A53 workaround, are part of the candidate being
-checked. All declared outputs must be local or substitutable. Decisions are
+The policy transforms the native candidate before checking its exact outputs.
+A hit preserves that candidate's whole dependency graph. On a miss, the same
+function transforms the selected native or cross recipe, and the mapper visits
+dependencies in their actual compilation context. All declared outputs must be
+local or substitutable. Decisions are
 memoized for the invocation; query errors propagate. Checks use a separate daemon
 connection with daemon defaults, not command-specific substitute URL/options.
 
@@ -481,6 +472,25 @@ packages and images on Guix's original derivations. Generic configurations may
 explicitly use =make-build-policy= and import =(spartan system image)= for
 host-side disk assembly. The pinned-Guix integration delegates unchanged for OS
 objects without a policy and never rebinds upstream image-tool packages.
+
+=make-build-policy= takes =#:mixed-packages= and one =#:package-transform=,
+along with the output and build systems. It has no default mixed roots or
+platform corrections. The transform must be idempotent, takes
+=(package output-system)=, and handles all recipe changes, including Guile SDK
+corrections. Image tools use it in their own output context.
+
+The Pi factory selects one implementation from =(spartan packages build-fixes)=:
+
+| Platform | Package transform | Scope |
+|----------+-------------------+-------|
+| ARMhf | =armhf-package-transform= | Shared OS corrections, Guile SDK corrections and ARMhf library/test corrections. |
+| AArch64 | =aarch64-package-transform= | Shared OS and Guile SDK corrections. |
+| AArch64 Cortex-A53 | =aarch64-cortex-a53-package-transform= | AArch64 corrections plus Guile's erratum 843419 linker workaround. |
+
+The transform applies SDK corrections to cross-built Guile and the Cortex-A53
+linker correction to native and cross-built AArch64 Guile. Extra host mixed roots and
+their corrections belong in the consuming configuration. The homelab supplies
+its D-Bus, elogind and Node Exporter corrections that way.
 
 ** Package helpers
 
@@ -523,42 +533,29 @@ adapted package.
 - =(spartan packages guile-config)=: =guile-with-native-config= supplies a usable
   =pkg-config= for the installed Guile SDK.
 - =(spartan packages guile)=: =make-mixed-compilation-rewriter= returns a package
-  transformation accepting =#:guile-transform=, =#:replacements= (package pairs)
+  transformation accepting =#:package-transform=, =#:replacements= (package pairs),
   =#:system= (compilation platform), =#:runtime-system= (default
-  ="aarch64-linux"=), and =#:consumers= (additional packages to adapt).
+  ="aarch64-linux"=), =#:guiles=
+  and =#:consumers= (packages to adapt).
 
 #+begin_src scheme
 (use-modules (gnu packages guile) (spartan packages guile)
-             (spartan packages guile-config) (spartan packages guile-snarf))
+             (spartan packages build-fixes))
 (define with-guile-sdk
   (make-mixed-compilation-rewriter
    #:runtime-system "armhf-linux"
-   #:guile-transform (compose guile-with-native-snarf guile-with-native-config)))
+   #:package-transform armhf-package-transform))
 (with-guile-sdk guile-readline)
 #+end_src
 
-The Pi policies compose this mechanism with lazy source-build fallbacks. Pi 2
-and Pi 4 select SDK-only fixes; Pi 3 also selects its Cortex-A53 linker fix.
+The Pi policies compose this mechanism with their platform package transforms.
 The policies include kernels and uncompressed firmware in the mixed package set.
 
-Dependency helpers apply the named compatibility variants to a package's
-dependencies. Import the module and call the helper with a package:
-
-| Module | Helper |
-|--------+--------|
-| =(spartan packages compression)= | =package-with-cross-fixed-libcbor= |
-| =(spartan packages groff)= | =package-with-cross-fixed-groff= |
-| =(spartan packages gtk)= | =package-with-cross-fixed-pango= |
-| =(spartan packages linux)= | =package-with-cross-fixed-alsa=, =package-with-cross-fixed-lm-sensors= |
-| =(spartan packages maths)= | =package-with-cross-fixed-plotting= |
-| =(spartan packages tls)= | =package-with-cross-fixed-perl-net-ssleay= |
-
-For custom replacements, =(spartan packages cross)= exports
-=package-input-rewriting/cross=: pass an alist of =(original . replacement)=
-packages, then apply the returned procedure to a package. Recipe authors can
-reuse =configure-cross-perl-phase= from =(spartan packages perl)= for Perl XS
-configuration. When combining the Groff helper with the Guile rewriter, apply
-Groff first: =(compose with-guile-sdk package-with-cross-fixed-groff)=.
+For additional recipe corrections, supply a single-package transform to the
+policy. The native-first mapper visits explicit and implicit dependencies,
+builder gexp references and graft replacements while retaining compilation
+adapters. =(spartan packages go)= provides =go-with-cross-install= as an opt-in
+helper for consumer-selected Go command cross-builds.
 
 ** Development
 

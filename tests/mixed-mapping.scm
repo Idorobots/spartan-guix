@@ -54,7 +54,17 @@
            (not (member (derivation-file-name (drv adapted)) inputs)))))
   (test-equal "reapplying a mapper does not stack recipe fixes"
     (derivation-file-name (drv selected))
-    (derivation-file-name (drv (rewrite selected)))))
+    (derivation-file-name (drv (rewrite selected))))
+
+  (test-equal "recipe mapping preserves an adapter's package transform"
+    (derivation-file-name
+     (package-cross-derivation store (fix (package (inherit hello) (version "2")))
+                               "arm-linux-gnueabihf" "x86_64-linux" #:graft? #f))
+    (derivation-file-name
+     (drv (map-compilation-package
+           fix (package-with-compilation-system
+                hello #:system "x86_64-linux"
+                #:package-transform (lambda (p system) (package (inherit p) (version "2")))))))))
 
 (test-assert "deep mapping also visits implicit build inputs inside an adapter"
   (let* ((rewrite (make-compilation-package-mapper

@@ -48,17 +48,21 @@
 
 (define sdk-fixes (compose guile-with-native-snarf guile-with-native-config))
 (define cortex-guile-fixes (compose guile-with-cortex-a53-fix sdk-fixes))
+(define (sdk-transform p system)
+  (if (string=? (package-name p) "guile") (sdk-fixes p) p))
+(define (cortex-transform p system)
+  (if (string=? (package-name p) "guile") (cortex-guile-fixes p) p))
 ;; Test the low-level SDK rewriter independently of source-build fallbacks.
 ;; End-to-end board policy coverage lives in policy-images/policy-runtime.
 (define* (cortex-package p #:key (system %system) (extra-mixed-packages '()))
   ((make-mixed-compilation-rewriter
-    #:guile-transform cortex-guile-fixes #:system system
+    #:package-transform cortex-transform #:system system
     #:consumers (append (list shepherd-0.10 shepherd-1.0 guile-ssh guile-readline)
                         extra-mixed-packages)) p))
 (define guile-3.0/rpi3 (cortex-package guile-3.0))
 (define guile-3.0-latest/rpi3 (cortex-package guile-3.0-latest))
 (define* (sdk-package p #:key (system %system))
-  ((make-mixed-compilation-rewriter #:guile-transform sdk-fixes #:system system) p))
+  ((make-mixed-compilation-rewriter #:package-transform sdk-transform #:system system) p))
 
 (define routed
   (package-with-compilation-system hello #:system "x86_64-linux"))

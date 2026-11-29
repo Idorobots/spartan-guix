@@ -64,6 +64,84 @@
     (parameterize ((%graft? #f))
       (run-with-store store (lower-object p system #:target #f))))
 
+  (test-assert "a generic policy has no implicit Guile mixed root or board fixes"
+    (let* ((policy (make-build-policy #:system "armhf-linux"))
+           (bag (package->bag (build-policy-package policy guile-3.0)
+                             "armhf-linux" #f #:graft? #f)))
+      (and (string=? "armhf-linux" (bag-system bag)) (not (bag-target bag)))))
+
+  (for-each
+   (lambda (hit?)
+     (test-assert (if hit? "one transform supplies the eligible native mixed candidate"
+                          "the same transform supplies the selected cross recipe")
+       (let* ((base (fixture (if hit? "single-transform-hit" "single-transform-miss")))
+              (queries '())
+              (transform
+               (lambda (p system)
+                 (if (and (string=? (package-name p) (package-name base))
+                          (string=? (package-version p) "1"))
+                     (package (inherit p)
+                       (version (if (%current-target-system) "cross" "native")))
+                     p)))
+              (policy (make-build-policy #:system "armhf-linux" #:build-system "x86_64-linux"
+                                         #:mixed-packages (list base)
+                                         #:package-transform transform)))
+         (parameterize ((available? (lambda (p candidate system)
+                                     (set! queries (cons (package-version p) queries)) hit?)))
+           (let* ((selected (drv (build-policy-package policy base) "armhf-linux"))
+                  (expected-base (package (inherit base) (version (if hit? "native" "cross"))))
+                  (expected (if hit? (drv expected-base "armhf-linux")
+                                (package-cross-derivation store expected-base "arm-linux-gnueabihf"
+                                                          "x86_64-linux" #:graft? #f))))
+             (and (member "native" queries)
+                  (string=? (derivation-file-name selected) (derivation-file-name expected))))))))
+   '(#t #f))
+
+  (test-assert "package transforms precede native lookup even for hidden dependencies"
+    (let* ((child (fixture "required-hidden-child"))
+           (fixed (package (inherit child) (version "2")))
+           (base (package (inherit (fixture "required-hidden-parent"))
+                   (arguments (list #:builder #~(begin #$child (mkdir #$output))))))
+           (queries '())
+           (policy
+            (make-build-policy
+             #:system "armhf-linux"
+             #:package-transform (lambda (p system) (if (eq? p child) fixed p)))))
+      (parameterize ((available? (lambda (p candidate system)
+                                  (set! queries (cons p queries)) (eq? p fixed))))
+        (let ((selected (drv (build-policy-package policy base) "armhf-linux")))
+          (and (memq fixed queries) (not (memq child queries))
+               (member (derivation-file-name (drv fixed "armhf-linux"))
+                       (map derivation-input-path (derivation-inputs selected))))))))
+
+  (test-assert "runtime packages and same-platform image tools use the same transform"
+    (let* ((base (fixture "required-role-probe"))
+           (fixed (package (inherit base) (version "2")))
+           (policy (make-build-policy
+                    #:system "x86_64-linux" #:build-system "x86_64-linux"
+                    #:package-transform (lambda (p system) (if (eq? p base) fixed p)))))
+      (and (string=? (derivation-file-name (drv fixed "x86_64-linux"))
+                     (derivation-file-name
+                      (drv (build-policy-package policy base) "x86_64-linux")))
+           (string=? (derivation-file-name (drv fixed "x86_64-linux"))
+                     (derivation-file-name
+                      (drv (build-policy-package policy base #:role 'build) "x86_64-linux"))))))
+
+  (test-assert "replacing a policy removes its host fallback without stacking fixes"
+    (let* ((base (fixture "host-fallback-replacement"))
+           (fixed (package (inherit base) (version "2")))
+           (host-policy
+            (make-build-policy #:system "armhf-linux"
+                               #:package-transform
+                               (lambda (p system) (if (eq? p base) fixed p))))
+           (plain-policy (make-build-policy #:system "armhf-linux"))
+           (selected (build-policy-package host-policy base)))
+      (and (string=? (derivation-file-name (drv fixed "armhf-linux"))
+                     (derivation-file-name (drv selected "armhf-linux")))
+           (string=? (derivation-file-name (drv base "armhf-linux"))
+                     (derivation-file-name
+                      (drv (build-policy-package plain-policy selected) "armhf-linux"))))))
+
   (for-each
    (lambda (already-selected?)
      (test-assert
@@ -94,7 +172,7 @@
                             (derivation-file-name selected))))))))
    '(#t #f))
 
-  (test-assert "a native hit cuts off all fallback dependency transformations"
+  (test-assert "a transformed native hit cuts off dependency traversal"
     (let* ((child (fixture "hit-child"))
            (base (fixture "hit-parent" (list child)))
            (calls '()) (queries '()))
@@ -109,7 +187,7 @@
               (and (null? queries) (null? calls)
                    (string=? (derivation-file-name (drv base "x86_64-linux"))
                              (derivation-file-name (drv p "x86_64-linux")))
-                    (null? calls) (equal? queries '("hit-parent")))))))))
+                    (equal? calls (list base)) (equal? queries '("hit-parent")))))))))
 
   (test-assert "OS policy lowering does not reuse a cached unselected service reference"
     (let* ((child (fixture "cached-os-service-child"))
@@ -175,10 +253,10 @@
               (make-native-first-package-mapper
                (lambda (p system)
                  (set! fixed (cons (package-name p) fixed))
-                 (package (inherit p) (version "fixed")))))
+                     (if (eq? p base) (package (inherit p) (version "fixed")) p))))
           (lambda (rewrite owns?)
             (let ((selected (drv (rewrite base) "x86_64-linux")))
-              (and (equal? fixed '("missing-parent"))
+               (and (equal? fixed '("retained-child" "missing-parent"))
                    (member (derivation-file-name (drv child "x86_64-linux"))
                            (map derivation-input-path (derivation-inputs selected))))))))))
 
@@ -244,7 +322,7 @@
                    (derivation-file-name (lower hello "x86_64-linux")))))
 
   (test-assert "Poppler's fallback retains labelled inputs when adding native gettext"
-    (let ((fixed (package-build-fix poppler "x86_64-linux")))
+    (let ((fixed (aarch64-package-transform poppler "x86_64-linux")))
       (and (lookup-package-native-input fixed "gettext")
            (lookup-package-native-input fixed "pkg-config")
            (bag? (package->bag fixed "x86_64-linux" #f #:graft? #f)))))
