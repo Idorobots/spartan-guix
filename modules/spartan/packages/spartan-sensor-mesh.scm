@@ -14,7 +14,7 @@
 (define %spartan-sensor-mesh-license
   (origin
     (method url-fetch)
-    (uri "https://raw.githubusercontent.com/Idorobots/spartan-sensor-mesh/v0.1.1/LICENSE")
+    (uri "https://raw.githubusercontent.com/Idorobots/spartan-sensor-mesh/v0.2.1/LICENSE")
     (file-name "spartan-sensor-mesh-LICENSE")
     (sha256
      (base32 "14qah8hzb7hvs570zj7wz0gkqpngpivalzqs5g146di6vk0byg8b"))))
@@ -22,7 +22,7 @@
 (define-public spartan-sensor-mesh-ui
   (package
     (name "spartan-sensor-mesh-ui")
-    (version "0.1.1")
+    (version "0.2.1")
     (source
      (origin
        (method url-fetch)
@@ -31,7 +31,7 @@
                            "spartan-sensor-mesh-ui-v" version ".tar.gz"))
        (file-name (string-append name "-" version ".tar.gz"))
        (sha256
-        (base32 "11c3gh0drdps7fxl65ckli9vzg5k71mj1vrlarinmn7d6pvgygxm"))))
+        (base32 "07885kkg62aa46sfw86dmmh4vzm29qv42zp50v5qw1g1lxaqk4v3"))))
     (build-system copy-build-system)
     (arguments
      (list
@@ -61,7 +61,7 @@ by the agent's REST endpoint and is also installed by the
 (define-public spartan-sensor-mesh
   (package
     (name "spartan-sensor-mesh")
-    (version "0.1.1")
+    (version "0.2.1")
     (source
      (origin
        (method url-fetch)
@@ -70,7 +70,7 @@ by the agent's REST endpoint and is also installed by the
                            "spartan-sensor-mesh_3-" version ".jar"))
        (file-name (string-append "spartan-sensor-mesh_3-" version ".jar"))
        (sha256
-        (base32 "1qb1ks4fklk5y5y1cjjxx0c3dlqi7q8qa7gcjm8r6896m9p0d99l"))))
+        (base32 "1ffklbn1vx0bhfmckbi75fzhli9mzf3h0h74zwacl9rz1hdrz7fq"))))
     (build-system copy-build-system)
     (arguments
      (list
