@@ -138,7 +138,7 @@
             (and (not (eq? p (armhf-package-transform p "armhf-linux")))
                  (eq? p (armhf-package-transform p "aarch64-linux"))
                  (eq? p (armhf-package-transform p "x86_64-linux"))))
-          (list libgpg-error linux-pam glib kbd)))
+          (list libgpg-error linux-pam glib kbd util-linux util-linux+udev)))
 
 (test-assert "platform transforms never duplicate recipe flags, phases or source patches"
   (every
@@ -146,7 +146,7 @@
      (every (lambda (base)
               (let ((fixed (transform base system)))
                 (eq? fixed (transform fixed system))))
-            (list kbd glib pango libgpg-error)))
+            (list kbd glib pango libgpg-error util-linux util-linux+udev)))
    (list armhf-package-transform aarch64-package-transform aarch64-cortex-a53-package-transform)
    '("armhf-linux" "aarch64-linux" "aarch64-linux")))
 
@@ -195,7 +195,7 @@
     '("armhf-linux" "aarch64-linux")
     (list (make-raspberry-pi-build-policy #:system "armhf-linux")
           (make-raspberry-pi-build-policy #:system "aarch64-linux"))))
- (list kbd))
+ (list kbd util-linux util-linux+udev))
 
 (for-each
  (lambda (system policy)

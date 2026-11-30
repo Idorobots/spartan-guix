@@ -91,6 +91,13 @@
          (string=? (package-name base) name)
          (string=? (package-version base) version)))
   (cond
+   ((or (is? "util-linux" "2.42.2")
+        (is? "util-linux-with-udev" "2.42.2"))
+    ;; Enable upstream's QEMU guards for host /proc flags and signal numbers.
+    (package/inherit base
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:make-flags flags #~'()) #~(cons "QEMU_USER=1" #$flags))))))
    ((is? "kbd" "2.5.1")
     ;; scandir's 32-bit directory offsets can overflow on the build filesystem,
     ;; breaking keymap lookup and its tests.  Use the large-file API throughout
