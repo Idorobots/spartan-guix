@@ -9,8 +9,7 @@
              (guix utils)
              (ice-9 popen)
              (ice-9 textual-ports)
-             (spartan packages avahi)
-             (spartan packages guile)
+             (spartan packages build-fixes)
              (spartan packages guile-config)
              (spartan packages guile-snarf)
              (spartan packages mixed)
@@ -84,7 +83,11 @@
        "gcc\n-E\n-DPROBE\ninput.c\n" (run-snarf "" "")))))
 
 (define sdk-fixes (compose guile-with-native-snarf guile-with-native-config))
-(define sdk-package (make-mixed-compilation-rewriter #:guile-transform sdk-fixes))
+(define (sdk-transform p system)
+  (if (string=? (package-name p) "guile") (sdk-fixes p) p))
+(define sdk-package
+  (make-mixed-compilation-rewriter #:package-transform sdk-transform
+                                  #:consumers (list guile-3.0 guile-3.0-latest)))
 (define plain-package (make-mixed-compilation-rewriter))
 
 (test-assert "runtime rewriting leaves consumer arguments untouched"
@@ -102,7 +105,8 @@
                            "aarch64-linux-gnu")))
           (parameterize ((%current-system system) (%current-target-system target))
             (let* ((rewrite (make-mixed-compilation-rewriter
-                             #:guile-transform sdk-fixes #:system system))
+                             #:package-transform sdk-transform #:system system
+                             #:consumers (list guile-3.0 guile-3.0-latest)))
                    (selected (rewrite base))
                    (bag (package->bag selected "aarch64-linux" #f))
                    (flags (apply (lambda* (#:key configure-flags #:allow-other-keys)
@@ -148,8 +152,10 @@
 
 (test-assert "Avahi skips daemon tests without patching its source and receives SDK-only Guile"
   (let* ((rewrite (make-mixed-compilation-rewriter
-                   #:guile-transform sdk-fixes
-                   #:replacements `((,guile-avahi . ,guile-avahi/without-daemon-tests))))
+                   #:package-transform sdk-transform
+                   #:consumers (list guile-3.0 guile-3.0-latest)
+                    #:replacements
+                    `((,guile-avahi . ,(aarch64-package-transform guile-avahi "aarch64-linux")))))
          (p (rewrite guile-avahi)))
     (parameterize ((%current-system "aarch64-linux") (%current-target-system #f))
       (and (eq? (package-source guile-avahi) (package-source p))
