@@ -51,8 +51,11 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(spartan services file-systems)= | =resize-file-system-service-type= | Grow a partition and filesystem at boot. |
 | =(spartan bootloader raspberrypi)= | =u-boot-rpi-arm64-bootloader= | Pi firmware → U-Boot → Extlinux boot chain. |
 | =(spartan bootloader raspberrypi)= | =u-boot-rpi-2-bootloader= | 32-bit Pi 2 v1 firmware → U-Boot → Extlinux boot chain. |
+| =(spartan bootloader raspberrypi)= | =u-boot-rpi-5-bootloader= | Pi 5 EEPROM → U-Boot → Extlinux boot chain. |
 | =(gnu system images raspberrypi)= | =rpi2-barebones-os=, =rpi2-barebones-raw-image= | Minimal ARMv7 Pi 2 v1 system and SD-card image. |
 | =(gnu system images raspberrypi)= | =rpi3-barebones-os=, =rpi3-barebones-raw-image= | Minimal ARM64 Pi 3 system and SD-card image. |
+| =(gnu system images raspberrypi)= | =rpi4-barebones-os=, =rpi4-barebones-raw-image= | Minimal ARM64 Pi 4 system and SD-card image. |
+| =(gnu system images raspberrypi)= | =rpi5-barebones-os=, =rpi5-barebones-raw-image= | Minimal ARM64 Pi 5 system and SD-card image. |
 
 For filesystem growth, reference a filesystem already declared in the host:
 

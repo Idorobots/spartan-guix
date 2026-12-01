@@ -7,6 +7,7 @@
   #:use-module (nongnu packages linux)
   #:export (u-boot-rpi-2-bootloader
             u-boot-rpi-arm64-bootloader
+            u-boot-rpi-5-bootloader
             install-rpi-boot-files))
 
 (define rpi2-config
@@ -41,6 +42,30 @@
                        ("bootloader.txt" ,%raspi-u-boot-bootloader-txt)
                        ("custom.txt" ,rpi-custom-config))))))
 
+(define rpi5-config
+  ;; Pi 5 boots through its EEPROM; it does not load start*.elf. Let the
+  ;; EEPROM select the board DTB, including BCM2712 stepping D on 16 GB boards.
+  (raspi-config-file "config.txt"
+                     '("arm_64bit=1"
+                       "enable_uart=1"
+                       "kernel=u-boot.bin")))
+
+(define rpi5-boot-files
+  ;; The pinned raspberrypi-firmware predates Pi 5. Use the kernel's DTBs for
+  ;; both the EEPROM -> U-Boot handoff and generation-specific Extlinux boot.
+  (directory-union
+   "rpi5-boot-files"
+   (list u-boot-rpi-arm64-bin
+         (file-union
+          "rpi5-config"
+          `(("config.txt" ,rpi5-config)
+            ("bcm2712-rpi-5-b.dtb"
+             ,(file-append linux-arm64-generic
+                           "/lib/dtbs/broadcom/bcm2712-rpi-5-b.dtb"))
+            ("bcm2712-d-rpi-5-b.dtb"
+             ,(file-append linux-arm64-generic
+                           "/lib/dtbs/broadcom/bcm2712-d-rpi-5-b.dtb")))))))
+
 (define install-rpi-boot-files
   ;; Shared by the FAT image initializer and the on-device installer.
   (with-imported-modules '((guix build utils))
@@ -72,3 +97,9 @@
    (inherit u-boot-rpi-arm64-bootloader)
    (name 'u-boot-rpi-2)
    (package rpi2-boot-files)))
+
+(define u-boot-rpi-5-bootloader
+  (bootloader
+   (inherit u-boot-rpi-arm64-bootloader)
+   (name 'u-boot-rpi-5)
+   (package rpi5-boot-files)))

@@ -24,7 +24,7 @@
   #:use-module (spartan system image)
   #:use-module (spartan services file-systems)
   #:export (make-raspberry-pi-build-policy
-            %rpi2-build-policy %rpi3-build-policy %rpi4-build-policy
+            %rpi2-build-policy %rpi3-build-policy %rpi4-build-policy %rpi5-build-policy
             %rpi-root-file-system
             %rpi-boot-file-system
             %rpi-resize-file-system-service
@@ -36,10 +36,13 @@
             rpi3-barebones-raw-image
             rpi4-image-type
             rpi4-barebones-os
-            rpi4-barebones-raw-image))
+            rpi4-barebones-raw-image
+            rpi5-image-type
+            rpi5-barebones-os
+            rpi5-barebones-raw-image))
 
 ;; Guix discovers exported image types in this namespace when the channel is
-;; installed. Pi 2 (ARMv7), Pi 3 and Pi 4 (AArch64) share the SD layout,
+;; installed. Pi 2 (ARMv7), Pi 3, Pi 4 and Pi 5 (AArch64) share the SD layout,
 ;; mounts and resize service.
 
 (define %rpi-root-label "Guix")
@@ -77,6 +80,7 @@
 (define %rpi2-build-policy (make-raspberry-pi-build-policy #:system "armhf-linux"))
 (define %rpi3-build-policy (make-raspberry-pi-build-policy #:cortex-a53? #t))
 (define %rpi4-build-policy (make-raspberry-pi-build-policy))
+(define %rpi5-build-policy (make-raspberry-pi-build-policy))
 
 (define %rpi-root-file-system
   (file-system
@@ -199,6 +203,23 @@
 (define rpi4-barebones-os
   (with-build-policy rpi4-barebones-os-base %rpi4-build-policy))
 
+(define rpi5-barebones-os-base
+  ;; BCM2712 needs both bcm2712[-d]-rpi-5-b DTBs. On kernel upgrades check
+  ;; CONFIG_MMC_SDHCI_BRCMSTB=y and CONFIG_PINCTRL_BCM2712=y for microSD root,
+  ;; plus CONFIG_EXT4_FS=y. RP1 Ethernet/USB need CONFIG_PCIE_BRCMSTB,
+  ;; CONFIG_MISC_RP1, CONFIG_MACB and CONFIG_USB_DWC3 (built in or modules).
+  (operating-system
+   (inherit rpi4-barebones-os-base)
+   (host-name "raspberrypi5")
+   (firmware (cons linux-firmware-uncompressed %base-firmware))
+   (bootloader
+    (bootloader-configuration
+     (bootloader u-boot-rpi-5-bootloader)
+     (targets (list (file-system-mount-point %rpi-boot-file-system)))))))
+
+(define rpi5-barebones-os
+  (with-build-policy rpi5-barebones-os-base %rpi5-build-policy))
+
 (define initialize-rpi-boot-partition
   ;; Firmware and U-Boot live on FAT. Guix installs extlinux.conf on root.
   #~(lambda* (root #:key bootloader-package #:allow-other-keys)
@@ -248,7 +269,16 @@
     (lambda (os)
       (image
        (inherit (os->image os #:type rpi-image-type))
-       (name 'rpi4-raw))))))
+        (name 'rpi4-raw))))))
+
+(define rpi5-image-type
+  (image-type
+   (name 'rpi5-raw)
+   (constructor
+    (lambda (os)
+      (image
+       (inherit (os->image os #:type rpi-image-type))
+       (name 'rpi5-raw))))))
 
 (define rpi2-barebones-raw-image
   (image
@@ -263,6 +293,11 @@
 (define rpi4-barebones-raw-image
   (image
    (inherit (os->image rpi4-barebones-os #:type rpi4-image-type))
-   (name 'rpi4-barebones-raw-image)))
+    (name 'rpi4-barebones-raw-image)))
+
+(define rpi5-barebones-raw-image
+  (image
+   (inherit (os->image rpi5-barebones-os #:type rpi5-image-type))
+   (name 'rpi5-barebones-raw-image)))
 
 rpi3-barebones-raw-image

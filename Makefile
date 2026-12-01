@@ -5,7 +5,7 @@ IMAGE ?= rpi3-barebones-raw-image
 TESTS := $(sort $(wildcard tests/*.scm))
 
 .PHONY: check check-image check-discovery check-image-derivation
-.PHONY: check-image-armhf check-image-a53 check-image-aarch64
+.PHONY: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
 # installed channel profile, e.g. make check GUIX_LOAD_FLAGS='-L ../nonguix'.
@@ -15,7 +15,7 @@ check:
 	done
 
 # Check the native graph's next build stage without realizing graft inputs.
-check-image: check-image-armhf check-image-a53 check-image-aarch64
+check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5
 
 check-image-armhf:
 	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux \
@@ -31,6 +31,11 @@ check-image-aarch64:
 	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=aarch64-linux \
 		--image-type=rpi4-raw --dry-run \
 		-e '(@ (gnu system images raspberrypi) rpi4-barebones-os)'
+
+check-image-rpi5:
+	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=aarch64-linux \
+		--image-type=rpi5-raw --dry-run \
+		-e '(@ (gnu system images raspberrypi) rpi5-barebones-os)'
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:
