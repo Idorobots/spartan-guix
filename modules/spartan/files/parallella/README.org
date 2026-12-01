@@ -1,0 +1,50 @@
+* Parallella Zynq-7010 / Epiphany-III board files
+
+These files target the 1 GiB Parallella with a Zynq XC7Z010 and 16-core
+Epiphany-III.  The HDMI and headless variants both retain USB and eLink.
+They are not suitable for an XC7Z020, an Epiphany-IV, or an EBAZ board.
+
+** Sources
+
+The FPGA binaries are copied verbatim from =parallella/parabuntu= commit
+=338b58ba10fc4b1dacf1e382777334903deef963=, directory =fpga_bitfiles=:
+
+| File | Bytes | SHA-256 |
+|------+-------+---------|
+| parallella_e16_hdmi_gpiose_7010.bit.bin | 2083744 | f5c5a90e1c3998ace4e1e9824f012df905c89d4f47c87c596082b6b0d15cde44 |
+| parallella_e16_headless_gpiose_7010.bit.bin | 2083744 | 2bff7c43721c9f5890536cc8fc7f8016ce1b56fe64af00a5a5789311b86cbe5b |
+
+https://github.com/parallella/parabuntu/tree/338b58ba10fc4b1dacf1e382777334903deef963/fpga_bitfiles
+
+=COPYING.MIT= preserves that repository's license.  The FPGA design sources
+and their component notices are available from =parallella/parallella-fpga=
+and the Analog Devices HDL and Parallella OH repositories it references.
+The checked-in binaries are upstream synthesis outputs; building the Guix
+image does not require Vivado or regenerate the FPGA design.
+
+The DTS/DTSI and Epiphany driver sources come from =parallella/parallella-linux=
+commit =9d28f3d25f4c5273b8709df906e0be17861aee77= (Linux 4.14):
+
+- =arch/arm/boot/dts/zynq-parallella.dts= is named
+  =zynq-parallella-hdmi.dts= here to distinguish it from the basic mainline DT.
+- =arch/arm/boot/dts/zynq-parallella-headless.dts=
+- =arch/arm/boot/dts/zynq-parallella1.dtsi=
+- =drivers/misc/epiphany.c= and =drivers/misc/epiphany.h=
+- =include/uapi/misc/epiphany.h= is stored as =epiphany-uapi.h=.
+
+Their copyright/license headers are retained; =COPYING.GPL-2.0= contains the
+GPL version 2. Local driver adaptations use Linux 6.12's mmap locking and VMA
+flag helpers, vm_fault_t/vmf_insert_pfn, access_ok, ioremap, const devnode and
+void platform remove callbacks. The userspace ioctl ABI is unchanged. Generic
+Zynq includes come from the selected kernel, not this folder.
+
+** Hardware contract
+
+Always select a DTB and bitstream together. Probing HDMI registers with the
+headless bitstream can hang the system. Neither variant is the =noelink=
+bitstream. The common DT reserves 32 MiB at physical =0x3e000000= for eLink;
+its Epiphany address is =0x8e000000=. Linux must not allocate that memory.
+
+The board normally starts its FSBL and U-Boot from QSPI. The image supplies an
+SD =uEnv.txt= bootstrap for the vendor U-Boot and a Guix-generated boot script
+on the root partition. It does not contain a replacement FSBL/DDR setup.

@@ -34,6 +34,8 @@ services.
 | =(spartan packages firmware)= | =linux-firmware-uncompressed=   | Uncompressed version of Nonguix's firmware collection.                                                    |
 | =(spartan packages firmware)= | =rpi3-bluetooth-firmware=       | Debian BCM43430A1 firmware and its Cypress license, with the =BCM43430A1.raspberrypi,3-model-b.hcd= alias |
 | =(spartan system displays)=   | =seeedstudio-7inch-hdmi-config= | Raspberry Pi firmware fragment for Seeed  Studio 7 inch HDMI displays                                     |
+| =(spartan packages parallella)= | =linux-parallella= | ARMv7 Analog Devices Linux with Parallella device trees and Epiphany eLink support. |
+| =(spartan packages parallella)= | =parallella-bitstream-hdmi-7010=, =parallella-bitstream-headless-7010= | Repository-local XC7Z010/Epiphany-III FPGA images, both retaining USB and eLink. |
 
 
 Pi 2 and Pi 3 images include the uncompressed Linux firmware collection;
@@ -56,6 +58,11 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(gnu system images raspberrypi)= | =rpi3-barebones-os=, =rpi3-barebones-raw-image= | Minimal ARM64 Pi 3 system and SD-card image. |
 | =(gnu system images raspberrypi)= | =rpi4-barebones-os=, =rpi4-barebones-raw-image= | Minimal ARM64 Pi 4 system and SD-card image. |
 | =(gnu system images raspberrypi)= | =rpi5-barebones-os=, =rpi5-barebones-raw-image= | Minimal ARM64 Pi 5 system and SD-card image. |
+| =(spartan bootloader parallella)= | =u-boot-parallella-bootloader=, =u-boot-parallella-headless-bootloader= | Parallella QSPI U-Boot → SD FPGA configuration → Guix generation boot script. |
+| =(gnu system images parallella)= | =parallella-barebones-os=, =parallella-barebones-raw-image= | Minimal ARMv7 XC7Z010/Epiphany-III system with HDMI and USB. |
+| =(gnu system images parallella)= | =parallella-headless-barebones-os=, =parallella-headless-barebones-raw-image= | Matching headless system and image retaining USB and Epiphany. |
+
+See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
 
 For filesystem growth, reference a filesystem already declared in the host:
 

@@ -6,6 +6,7 @@ TESTS := $(sort $(wildcard tests/*.scm))
 
 .PHONY: check check-image check-discovery check-image-derivation
 .PHONY: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5
+.PHONY: check-image-parallella check-discovery-parallella check-parallella-kernel
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
 # installed channel profile, e.g. make check GUIX_LOAD_FLAGS='-L ../nonguix'.
@@ -15,7 +16,7 @@ check:
 	done
 
 # Check the native graph's next build stage without realizing graft inputs.
-check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5
+check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5 check-image-parallella
 
 check-image-armhf:
 	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux \
@@ -36,6 +37,24 @@ check-image-rpi5:
 	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=aarch64-linux \
 		--image-type=rpi5-raw --dry-run \
 		-e '(@ (gnu system images raspberrypi) rpi5-barebones-os)'
+
+# Explicit image values also work from an uninstalled -L checkout. Named image
+# discovery enumerates installed channels, not arbitrary load-path modules.
+check-image-parallella:
+	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux --dry-run \
+		-e '(@ (gnu system images parallella) parallella-barebones-raw-image)'
+	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux --dry-run \
+		-e '(@ (gnu system images parallella) parallella-headless-barebones-raw-image)'
+
+check-discovery-parallella:
+	$(GUIX) system image $(GUIX_LOAD_FLAGS) --system=armhf-linux --image-type=parallella-raw --dry-run \
+		-e '(@ (gnu system images parallella) parallella-barebones-os)'
+	$(GUIX) system image $(GUIX_LOAD_FLAGS) --system=armhf-linux --image-type=parallella-headless-raw --dry-run \
+		-e '(@ (gnu system images parallella) parallella-headless-barebones-os)'
+
+check-parallella-kernel:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --target=arm-linux-gnueabihf \
+		--no-grafts -f ci/parallella-kernel-check.scm
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:

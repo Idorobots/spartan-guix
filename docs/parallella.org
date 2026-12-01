@@ -1,0 +1,96 @@
+* Parallella XC7Z010 / Epiphany-III
+
+=(gnu system images parallella)= provides reusable barebones Guix System
+definitions for the 1 GiB Parallella with a Zynq-7010 and 16-core Epiphany-III.
+The default enables HDMI video, USB host/device controllers and Epiphany eLink.
+The headless variant retains USB and eLink and omits the display FPGA logic.
+
+** Kernel and board files
+
+The Guix system is =armhf-linux=. =linux-parallella= uses the same
+=multi_v7_defconfig= foundation as =linux-arm-generic=, with a
+pinned Analog Devices Linux 6.12.0 tree (2026_R1 commit
+=40201abd70d8f7848547a09fc7e366fba064483c=) for its AXI HDMI driver. The basic
+mainline Parallella DT does not describe the complete FPGA peripheral design.
+
+The repository contains both published 7010 bitstreams, the board DTS/DTSI,
+and the Epiphany driver ported to Linux 6.12. Their sources, hashes, notices
+and local adaptations are recorded in
+[[file:../modules/spartan/files/parallella/README.org][the board-assets inventory]]. DTBs are built with the selected kernel's
+Zynq includes. Required kernel options are checked after configuration.
+
+Both DTs reserve the Epiphany shared-memory window: physical =0x3e000000=,
+size =0x02000000=, mapped on the Epiphany side at =0x8e000000=.
+The =epiphany= group grants access to the driver's =/dev/epiphany/*= nodes;
+add accelerator users to that supplementary group in the inherited OS.
+The host library/compiler SDK is a separate application dependency.
+
+** Firmware prerequisite
+
+The board must have a working Parallella FSBL and U-Boot in QSPI, including
+board-specific DDR/pin/power initialization. The supported U-Boot boot flow is
+the vendor =parallella-next= flow: import =uEnv.txt= from the first SD partition,
+then run =sdboot=. It needs =load= with ext4 support, =source=, =fpga load= and
+=bootz=. Check these capabilities through serial when commissioning a board
+whose flash firmware version is unknown. The image does not replace QSPI,
+the FSBL, MAC identity or the saved environment.
+
+The FAT bootstrap is invariant. It loads =/boot/parallella/boot.scr= from the
+second (root) partition. That script selects an immutable FPGA package and the
+matching DTB from the selected generation's kernel, then boots its kernel and
+initrd with Guix's generated arguments. Failed artifact/FPGA loads stop boot.
+The filesystem layout is persistent MBR: 64 MiB =PARABOOT= FAT32 followed by
+=Guix= ext4. Root grows into the remaining card space at boot.
+
+** Build
+
+From an installed channel:
+
+#+begin_src sh
+guix system image --system=armhf-linux --image-type=parallella-raw \
+  -e '(@ (gnu system images parallella) parallella-barebones-os)'
+
+guix system image --system=armhf-linux --image-type=parallella-headless-raw \
+  -e '(@ (gnu system images parallella) parallella-headless-barebones-os)'
+#+end_src
+
+From the channel checkout, the explicit image value also works before the
+module is installed (named image discovery only enumerates installed channels):
+
+#+begin_src sh
+guix system image -L modules --system=armhf-linux \
+  -e '(@ (gnu system images parallella) parallella-barebones-raw-image)'
+#+end_src
+
+The equivalent headless export is =parallella-headless-barebones-raw-image=.
+Inherit the corresponding barebones OS to declare accounts and management
+services. Both OS variants include DHCP, time synchronization and root growth.
+
+The image type chooses the corresponding bootloader even when passed an OS
+inherited from the other variant. Always change variants through the OS/image
+definitions so FPGA selection and DTB selection stay paired.
+
+** Generations and recovery
+
+Reconfiguration installs the new root boot script and refreshes the FAT bridge.
+Previous Guix entries are included. Entry zero boots by default; to select an
+older entry from the serial U-Boot prompt:
+
+#+begin_src text
+setenv guix_entry 1
+run sdboot
+#+end_src
+
+The selection is transient unless the operator explicitly saves the environment.
+Artifact load addresses and firmware relocation limits avoid the Epiphany RAM
+reservation. The fixed bootstrap assumes SD partition 1 is FAT and partition 2
+is root; changing this layout requires a corresponding bootloader change.
+
+** Checks and hardware validation
+
+=make check= includes real U-Boot script generation and FPGA hash checks.
+=make check-image-parallella= lowers both image variants without building them.
+=make check-parallella-kernel= cross-compiles the actual DTBs, eLink driver,
+HDMI/ADV7513, DMA and clock-driver objects. Physical validation must still check
+the QSPI handoff, SD boot, Ethernet/DHCP, HDMI console, USB enumeration and
+Epiphany memory/compute operation on the board.

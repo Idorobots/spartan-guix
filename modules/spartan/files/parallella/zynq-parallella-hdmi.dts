@@ -1,0 +1,152 @@
+/*
+ * Copyright (c) 2014 SUSE LINUX Products GmbH
+ * Copyright (c) 2015 SUSE Linux GmbH
+ *
+ * This software is licensed under the terms of the GNU General Public
+ * License version 2, as published by the Free Software Foundation, and
+ * may be copied, distributed, and modified under those terms.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
+/dts-v1/;
+#include "zynq-parallella1.dtsi"
+
+/ {
+	model = "Adapteva Parallella Board with HDMI bitstream";
+
+	hdmi-connector {
+		compatible = "hdmi-connector";
+		type = "d";
+		label = "hdmi";
+
+		port {
+			hdmi_connector_in: endpoint {
+				remote-endpoint = <&adv7513_out>;
+			};
+		};
+	};
+};
+
+&usb_phy0 {
+	status = "okay";
+};
+
+&usb_phy1 {
+	status = "okay";
+};
+
+&fpga {
+	hdmi_dma: dma@43000000 {
+		compatible = "adi,axi-dmac-1.00.a";
+		reg = <0x43000000 0x10000>;
+		#dma-cells = <1>;
+		interrupts = <0 59 4>;
+		interrupt-parent = <&intc>;
+		clocks = <&clkc 17>;
+
+		adi,channels {
+			#size-cells = <0>;
+			#address-cells = <1>;
+
+			dma-channel@0 {
+				reg = <0>;
+				adi,source-bus-width = <64>;
+				adi,source-bus-type = <0>;
+				adi,destination-bus-width = <64>;
+				adi,destination-bus-type = <1>;
+			};
+		};
+	};
+
+	hdmi_clock: axi-clkgen@66000000 {
+		compatible = "adi,axi-clkgen-2.00.a";
+		reg = <0x66000000 0x10000>;
+		#clock-cells = <0>;
+		clocks = <&clkc 17>;
+	};
+
+	axi_hdmi@6C000000 {
+		compatible = "adi,axi-hdmi-tx-1.00.a";
+		reg = <0x6c000000 0x10000>;
+		dmas = <&hdmi_dma 0>;
+		dma-names = "video";
+		clocks = <&hdmi_clock>;
+		adi,is-rgb;
+
+		port {
+			axi_hdmi_out: endpoint {
+				remote-endpoint = <&adv7513_in>;
+			};
+		};
+	};
+
+	audio_clock: audio-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <12288000>;
+	};
+
+	axi_spdif_tx_0: axi-spdif-tx@75c00000 {
+		compatible = "adi,axi-spdif-tx-1.00.a";
+		reg = <0x75c00000 0x1000>;
+		clocks = <&clkc 15>, <&audio_clock>;
+		clock-names = "axi", "ref";
+		dmas = <&dmac_s 0>;
+		dma-names = "tx";
+
+		#sound-dai-cells = <0>;
+	};
+
+	adv7511_hdmi_snd: adv7511_hdmi_snd {
+		compatible = "adv7511-hdmi-snd";
+		audio-codec = <&adv7513>;
+		cpu-dai = <&axi_spdif_tx_0>;
+	};
+};
+
+&i2c0 {
+	adv7513: hdmi@39 {
+		compatible = "adi,adv7513";
+		reg = <0x39>;
+		/* Current ADV7511 binding: RGB888, single data rate. The old
+		 * register-coded clock-delay value 3 means zero picoseconds. */
+		adi,input-depth = <8>;
+		adi,input-colorspace = "rgb";
+		adi,input-clock = "1x";
+		adi,clock-delay = <0>;
+
+		#sound-dai-cells = <0>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				adv7513_in: endpoint {
+					remote-endpoint = <&axi_hdmi_out>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				adv7513_out: endpoint {
+					remote-endpoint = <&hdmi_connector_in>;
+				};
+			};
+		};
+	};
+};
+
+&usb0 {
+	status = "okay";
+};
+
+&usb1 {
+	status = "okay";
+};
