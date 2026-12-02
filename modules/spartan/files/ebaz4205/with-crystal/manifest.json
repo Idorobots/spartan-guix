@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/nightseas/ebit_z7010",
+  "commit": "88907e0950e2a5b151905f922e58f91fd2d35ef8",
+  "archive": "https://raw.githubusercontent.com/nightseas/ebit_z7010/88907e0950e2a5b151905f922e58f91fd2d35ef8/ebit_z7010.sdk/ebit_z7010_top_wrapper_hw_platform_0/system.hdf",
+  "archive_sha256": "b2b37d68535f2778b5658b59db920db471eb7587aa849f8118d66b243e9d0acb",
+  "bitstream": "https://raw.githubusercontent.com/nightseas/ebit_z7010/88907e0950e2a5b151905f922e58f91fd2d35ef8/ebit_z7010.sdk/ebit_z7010_top_wrapper_hw_platform_0/ebit_z7010_top_wrapper.bit",
+  "files": {
+    "fpga.bit": "1e0d186a85f892f00a68bdaca95b4e7d2b4fb8b87d73d951bbff078e4f457b64",
+    "hardware.hwh": "ac8898e9c9f71449b87a9aa113fe841620149f90d5f4e3195a25cdaec270e5b1",
+    "ps7_init_gpl.c": "5ae1fbcc6ea99c3709cf53884200094ecb045ecf95c8d420b5bfb8a918ddea28",
+    "ps7_init_gpl.h": "90c1dce3c62200dd65e091bdc3fe85c5621b2c7d3d0017c107abb33724e235c6",
+    "LICENSE": "eec301054ac296fe419e38a04fc43bd65b2510cd573a4a000affc53e942eb465",
+    "upstream-README.md": "d6c5f1e7717540ee2e4135ca966aa53ce6ceb442ae5b18682a691df2ba879475",
+    "pins.xdc": "7ad166b7e1449364a37ec2a29c33af95d9f8574cc697b1759404d2d64638dee6",
+    "design.tcl": "9f02a80be1b2e47a2b72e1a319300d3a480c3edceb10d14e5cdecc9f4db81861"
+  }
+}

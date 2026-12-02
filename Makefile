@@ -8,6 +8,7 @@ TESTS := $(sort $(wildcard tests/*.scm))
 .PHONY: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5
 .PHONY: check-image-parallella check-discovery-parallella check-parallella-kernel
 .PHONY: check-epiphany-sdk
+.PHONY: check-image-ebaz4205 check-discovery-ebaz4205 check-ebaz4205-assets check-ebaz4205-kernel
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
 # installed channel profile, e.g. make check GUIX_LOAD_FLAGS='-L ../nonguix'.
@@ -17,7 +18,7 @@ check:
 	done
 
 # Check the native graph's next build stage without realizing graft inputs.
-check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5 check-image-parallella
+check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5 check-image-parallella check-image-ebaz4205
 
 check-image-armhf:
 	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux \
@@ -59,6 +60,25 @@ check-parallella-kernel:
 
 check-epiphany-sdk:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/epiphany-sdk-check.scm
+
+check-image-ebaz4205:
+	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux --dry-run \
+		-e '(@ (gnu system images ebaz4205) ebaz4205-barebones-raw-image)'
+	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux --dry-run \
+		-e '(@ (gnu system images ebaz4205) ebaz4205-with-crystal-barebones-raw-image)'
+
+check-discovery-ebaz4205:
+	$(GUIX) system image $(GUIX_LOAD_FLAGS) --system=armhf-linux --image-type=ebaz4205-raw --dry-run \
+		-e '(@ (gnu system images ebaz4205) ebaz4205-barebones-os)'
+	$(GUIX) system image $(GUIX_LOAD_FLAGS) --system=armhf-linux --image-type=ebaz4205-with-crystal-raw --dry-run \
+		-e '(@ (gnu system images ebaz4205) ebaz4205-with-crystal-barebones-os)'
+
+check-ebaz4205-assets:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/ebaz4205-assets-check.scm
+
+check-ebaz4205-kernel:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --target=arm-linux-gnueabihf \
+		--no-grafts -f ci/ebaz4205-kernel-check.scm
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:

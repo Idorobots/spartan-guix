@@ -1,0 +1,32 @@
+* EBAZ4205 XC7Z010 board assets
+
+These designs target =XC7Z010CLG400= EBAZ4205 boards with 256 MiB of
+16-bit DDR3 and Ethernet through EMIO. The default is =no-crystal=.
+
+| Directory | Upstream revision | FPGA license | PHY clock |
+|-----------+-------------------+--------------+-----------|
+| =no-crystal= | KeitetsuWorks/EBAZ4205 =e72fd06a69686596ef210c8cc1d8a0ea071180e1= | MIT | FCLK3, 25 MHz, U18 |
+| =with-crystal= | nightseas/ebit_z7010 =88907e0950e2a5b151905f922e58f91fd2d35ef8= | GPL-3.0-or-later | Board crystal |
+
+Each directory contains the original =fpga.bit=, matching =hardware.hwh= and
+GPL-2.0-or-later =ps7_init_gpl.c/h= extracted from the upstream XSA/HDF,
+the design Tcl and pin constraints, upstream notices and a =manifest.json=.
+The manifest records the immutable source URLs, handoff archive digest and
+SHA-256 of every vendored upstream file. No bitstream bytes were transformed.
+The standalone upstream bitstream was checked against the archive's embedded
+bitstream before extraction. Full corresponding projects are available at
+the recorded repository revisions, with Vivado 2021.2 and 2018.3.1 respectively.
+
+| Variant | Original bitstream SHA-256 |
+|---------+---------------------------|
+| =no-crystal= | =3e64ce4a3540083b9469c3fb6271614d67b29152336603b583eb2accf4f20c18= |
+| =with-crystal= | =1e0d186a85f892f00a68bdaca95b4e7d2b4fb8b87d73d951bbff078e4f457b64= |
+
+Both bitstreams contain configuration IDCODE =0x03722093= and identify
+=7z010clg400=. The hardware handoffs configure SD on MIO 40--45, UART1 on
+MIO 24--25, and GEM0/MDIO through EMIO. The IO PLL settings differ between
+the designs: always pair initialization sources with their FPGA design.
+
+=u-boot.defconfig= and =verify.py= are local integration files. U-Boot uses
+the GPL initialization sources with its current SPL, rather than a prebuilt
+vendor FSBL. See [[file:../../../../docs/ebaz4205.org][the board guide]] for SD boot and verification boundaries.

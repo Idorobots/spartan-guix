@@ -1,0 +1,128 @@
+* EBAZ4205 SD boot
+
+=(gnu system images ebaz4205)= provides ARMv7 Guix System images for
+XC7Z010CLG400 EBAZ4205 boards with 256 MiB DDR3, an installed SD socket and
+SD boot selected. The default supplies the missing Ethernet PHY crystal's
+25 MHz clock through the FPGA. A second variant supports crystal-equipped
+boards without driving that clock pin.
+
+** Packages and variants
+
+| Package in =(spartan packages ebaz4205)= | Purpose |
+|-----------------------------------------+---------|
+| =ebaz4205-bitstream-no-crystal= | MII/MDIO routing plus FCLK3 to PHY clock input U18. |
+| =ebaz4205-bitstream-with-crystal= | MII/MDIO routing, using the board's PHY crystal. |
+| =u-boot-ebaz4205= | Current U-Boot and SPL with the no-crystal design's PS initialization. |
+| =u-boot-ebaz4205-with-crystal= | Same boot flow with the crystal design's PS initialization. |
+
+The original bitstreams, hardware handoffs, generated GPL initialization
+sources, Tcl designs, pin constraints, licenses and SHA-256 manifests live
+[[file:../modules/spartan/files/ebaz4205/README.org][in the board-assets directory]]. Builds consume these repository files.
+Rebuilding the published FPGA designs requires their recorded Vivado versions;
+building the Guix packages does not require Vivado.
+
+Both systems use the existing =linux-arm-generic= from
+=(spartan packages raspberrypi)= directly, including its mainline
+=zynq-ebaz4205.dtb=. No board-specific kernel fork or driver is added.
+The generic ARMv7 configuration includes Zynq SD, serial, GEM/MACB and
+ICPlus PHY support. DRAM and SD use the hard processing system; SPL's matching
+=ps7_init_gpl.c/h= initialize DDR, MIO and PLLs. Ethernet requires the FPGA
+in both variants because its MII/MDIO connections pass through EMIO.
+
+** Boot chain and storage
+
+The generated MBR SD image contains a bootable 64 MiB =EBAZBOOT= FAT32
+partition, followed by the persistent, growable =Guix= ext4 root partition.
+=/boot/firmware= mounts the FAT partition.
+
+1. Zynq BootROM reads =BOOT.BIN= from FAT. This is U-Boot's Zynq-wrapped SPL.
+2. SPL initializes the board and loads =u-boot.img= from FAT.
+3. U-Boot's compiled-in boot command loads =/boot/ebaz4205/boot.scr= from
+   SD partition two. Saved flash environments are not used.
+4. The generation-aware script loads the selected FPGA package using
+   =fpga loadb=, then that generation's kernel, initrd and mainline DTB.
+5. On the crystal variant, it disables the DT's unused FCLK3 assignment in
+   the RAM copy before handing control to Linux.
+
+Artifact loads are size-checked before copying into RAM. FPGA, kernel,
+initrd and DTB load addresses are =0x04000000=, =0x02080000=, =0x06000000=
+and =0x01000000=. The initrd limit is 128 MiB; firmware relocation limits
+are below =0x0e000000=, leaving the upper 32 MiB for U-Boot. Failures stop
+the boot script instead of proceeding with an unconfigured Ethernet fabric.
+
+The SD image carries its own bootstrap. Existing NAND firmware is not a
+prerequisite. The physical board must already select SD boot.
+
+** Build and customize
+
+From an installed channel:
+
+#+begin_src sh
+guix system image --system=armhf-linux --image-type=ebaz4205-raw \
+  -e '(@ (gnu system images ebaz4205) ebaz4205-barebones-os)'
+
+guix system image --system=armhf-linux --image-type=ebaz4205-with-crystal-raw \
+  -e '(@ (gnu system images ebaz4205) ebaz4205-with-crystal-barebones-os)'
+#+end_src
+
+From an uninstalled channel checkout, use explicit image values:
+
+#+begin_src sh
+guix system image -L modules --system=armhf-linux \
+  -e '(@ (gnu system images ebaz4205) ebaz4205-barebones-raw-image)'
+#+end_src
+
+The crystal equivalent is =ebaz4205-with-crystal-barebones-raw-image=.
+The exported image types are =ebaz4205-image-type= and
+=ebaz4205-with-crystal-image-type=. Each constructor selects the matching
+bootloader even when passed an OS inherited from the other variant.
+
+Inherit the appropriate barebones OS to declare accounts, SSH keys, mDNS,
+management services and per-board network identity. Both baselines provide
+DHCP, NTP and root expansion, with =%ebaz4205-build-policy= for ARMv7 builds.
+The baseline does not embed an upstream example's shared MAC address;
+U-Boot permits a random locally administered address when none is provisioned.
+Declare stable, unique addresses in host configuration when required.
+
+** Reconfiguration and recovery
+
+Guix reconfiguration installs the root boot script and refreshes the matching
+FAT bootstrap files. Previous Linux entries remain selectable. Interrupt
+the two-second U-Boot countdown on the 115200-baud UART1 console, then run:
+
+#+begin_src text
+setenv guix_entry 1
+run bootcmd
+#+end_src
+
+The environment and entry choice are volatile. Generation rollback covers
+the Linux/FPGA script, not a transactional rollback of the FAT SPL/U-Boot
+files. Select hardware variants through the corresponding OS and image;
+switching variants also requires the matching SD bootstrap initialization.
+
+** Validation
+
+=make check= checks both image/service graphs and generates real U-Boot
+scripts with current/previous entries. It also runs the offline asset check:
+
+#+begin_src sh
+make check-ebaz4205-assets
+make check-ebaz4205-kernel
+make check-image-ebaz4205
+#+end_src
+
+The asset check verifies all vendored upstream hashes, bitstream headers,
+XC7Z010 IDCODE, configuration packet boundaries and presence of frame/CRC
+writes, plus the handoff's DDR/SD/EMIO settings and published MII/MDIO pin
+assignments. It checks FCLK3 at 25 MHz on U18 for the no-crystal design and
+its absence in the crystal design. It does not recompute the configuration
+CRC or decode placed-and-routed fabric from the binary.
+
+The kernel check cross-compiles the generic kernel's actual EBAZ4205 DTB
+and PS Ethernet/PHY, SD, UART and clock objects, checks built-in options,
+and exercises the crystal variant's DT clock edits.
+
+Physical validation remains necessary: cold SD boot, DDR testing, SD reads,
+Ethernet link/DHCP/traffic, and a 25 MHz measurement at the PHY input before
+and after Linux clock initialization on crystal-less boards. Reconfiguration
+and generation selection also need a board test.

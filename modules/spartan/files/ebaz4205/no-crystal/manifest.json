@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/KeitetsuWorks/EBAZ4205",
+  "commit": "e72fd06a69686596ef210c8cc1d8a0ea071180e1",
+  "archive": "https://raw.githubusercontent.com/KeitetsuWorks/EBAZ4205/e72fd06a69686596ef210c8cc1d8a0ea071180e1/linux/ebaz4205/project-spec/hw-description/system.xsa",
+  "archive_sha256": "2132a8e0c4f4ba535319159d51e88da80c655ca46fe474772da3b531b23d7a62",
+  "bitstream": "https://raw.githubusercontent.com/KeitetsuWorks/EBAZ4205/e72fd06a69686596ef210c8cc1d8a0ea071180e1/linux/ebaz4205/project-spec/hw-description/ebaz4205_wrapper.bit",
+  "files": {
+    "fpga.bit": "3e64ce4a3540083b9469c3fb6271614d67b29152336603b583eb2accf4f20c18",
+    "hardware.hwh": "13fc764eeb1476fe0c2c561a079e61bff59af610d33eb23bd98fb55ce3a8b696",
+    "ps7_init_gpl.c": "104e5963500e9cf5e71810e65b25e4c809b44d9d5795f36fae34169953a11f31",
+    "ps7_init_gpl.h": "a3917de85c43661681ee9ae9c297fc5f16bc68b86d1e8f80e3c6b954010247ea",
+    "LICENSE": "286605f90c72b016fe84b5c95f6b4cbce552e6a44e5163d6d45e46666905e10d",
+    "upstream-README.md": "bf8163063bbd1f49a515ac099eb05958c12428475ecc14ba223352b941d91283",
+    "design.tcl": "abadd22d8845cf34cb3e289b2dbbacb46b80131cf2a6f052bb0aa1d81b95c43b",
+    "pins.xdc": "d1c7eaf2b3c948ef36e9c66eb8683ff2b531681fe781c09f5cb87b3ef0c77922"
+  }
+}

@@ -1,6 +1,6 @@
 * Spartan Guix
 
-A GNU Guix channel for reusable packages, services and Raspberry Pi images.
+A GNU Guix channel for reusable packages, services and embedded board images.
 
 With the channel configured in =channels.scm= and =guix pull= completed, install
 packages normally:
@@ -36,6 +36,8 @@ services.
 | =(spartan system displays)=   | =seeedstudio-7inch-hdmi-config= | Raspberry Pi firmware fragment for Seeed  Studio 7 inch HDMI displays                                     |
 | =(spartan packages parallella)= | =linux-parallella= | ARMv7 Analog Devices Linux with Parallella device trees and Epiphany eLink support. |
 | =(spartan packages parallella)= | =parallella-bitstream-hdmi-7010=, =parallella-bitstream-headless-7010= | Repository-local XC7Z010/Epiphany-III FPGA images, both retaining USB and eLink. |
+| =(spartan packages ebaz4205)= | =ebaz4205-bitstream-no-crystal=, =ebaz4205-bitstream-with-crystal= | Repository-local EBAZ4205 Ethernet bitstreams, with and without the FPGA-supplied PHY clock. |
+| =(spartan packages ebaz4205)= | =u-boot-ebaz4205=, =u-boot-ebaz4205-with-crystal= | SD-boot U-Boot and SPL with matching DDR, MIO and clock initialization. |
 
 
 Pi 2 and Pi 3 images include the uncompressed Linux firmware collection;
@@ -61,8 +63,12 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(spartan bootloader parallella)= | =u-boot-parallella-bootloader=, =u-boot-parallella-headless-bootloader= | Parallella QSPI U-Boot → SD FPGA configuration → Guix generation boot script. |
 | =(gnu system images parallella)= | =parallella-barebones-os=, =parallella-barebones-raw-image= | Minimal ARMv7 XC7Z010/Epiphany-III system with HDMI and USB. |
 | =(gnu system images parallella)= | =parallella-headless-barebones-os=, =parallella-headless-barebones-raw-image= | Matching headless system and image retaining USB and Epiphany. |
+| =(spartan bootloader ebaz4205)= | =u-boot-ebaz4205-bootloader=, =u-boot-ebaz4205-with-crystal-bootloader= | SD SPL → U-Boot → FPGA configuration → Guix generation boot script. |
+| =(gnu system images ebaz4205)= | =ebaz4205-barebones-os=, =ebaz4205-barebones-raw-image= | Minimal EBAZ4205 system using the generic ARMv7 kernel and an FPGA-supplied PHY clock. |
+| =(gnu system images ebaz4205)= | =ebaz4205-with-crystal-barebones-os=, =ebaz4205-with-crystal-barebones-raw-image= | Matching system and image for crystal-equipped boards. |
 
 See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
+See [[file:docs/ebaz4205.org][EBAZ4205 board support]] for SD boot, Ethernet-clock variants and build commands.
 
 For filesystem growth, reference a filesystem already declared in the host:
 
