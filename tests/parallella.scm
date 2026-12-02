@@ -1,5 +1,6 @@
 (use-modules (gnu)
              (gnu image)
+             (gnu services)
              (gnu system image)
              (gnu system images parallella)
              (gcrypt hash)
@@ -38,6 +39,17 @@
                 (eq? (operating-system-kernel os)
                      (build-policy-package %parallella-build-policy linux-parallella))))
          (append systems converted)))
+
+(test-assert "Epiphany development software remains opt-in in both barebones profiles"
+  (every
+   (lambda (os)
+     (let ((packages (service-value
+                      (fold-services (operating-system-services os)
+                                     #:target-type profile-service-type))))
+       (not (any (lambda (p)
+                   (and (package? p) (string-prefix? "epiphany-" (package-name p))))
+                 packages))))
+   (append systems converted)))
 
 (test-assert "persistent MBR layout has a FAT bootstrap and growable ext4 second"
   (every

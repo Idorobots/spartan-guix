@@ -1,0 +1,28 @@
+Expose Newlib's internal syscall declarations when compiling the Epiphany
+port. GCC 14 diagnoses the formerly implicit _close/_fstat/_kill declarations.
+Keep the real prototypes rather than disabling compiler diagnostics.
+Return the successful status after raising the WAND interrupt as on the other
+signal paths, instead of returning without a value from an int function.
+
+--- a/newlib/configure.host
++++ b/newlib/configure.host
+@@ -663,4 +663,4 @@
+   epiphany*)
+ 	syscall_dir=syscalls
+-	newlib_cflags="${newlib_cflags} -DSIGNAL_PROVIDED"
++	newlib_cflags="${newlib_cflags} -DSIGNAL_PROVIDED -D_COMPILING_NEWLIB"
+ 	;;
+--- a/newlib/libc/include/sys/signal.h
++++ b/newlib/libc/include/sys/signal.h
+@@ -165,5 +165,5 @@
+-#if defined(__CYGWIN__) || defined(__rtems__)
++#if defined(__CYGWIN__) || defined(__rtems__) || defined(__epiphany__)
+ #ifdef _COMPILING_NEWLIB
+ int _EXFUN(_kill, (pid_t, int));
+ #endif /* _COMPILING_NEWLIB */
+ #endif /* __CYGWIN__ || __rtems__ */
+--- a/libgloss/epiphany/epiphany-syscalls.c
++++ b/libgloss/epiphany/epiphany-syscalls.c
+@@ -256 +256 @@
+-		return;
++		return 0;

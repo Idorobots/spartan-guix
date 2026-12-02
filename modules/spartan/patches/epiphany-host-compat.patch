@@ -1,0 +1,50 @@
+The native platform setup must return E_OK on success. Falling off the end of
+a non-void function otherwise makes e_init depend on compiler optimization.
+Also include strcmp's declaration and replace gets (removed from libc) with
+bounded input. Handle empty/whitespace input without stepping before the buffer.
+
+Upstream: https://github.com/adapteva/epiphany-libs
+
+--- a/e-hal/src/epiphany-hal.c
++++ b/e-hal/src/epiphany-hal.c
+@@ -1874,6 +1874,7 @@ static int populate_platform_native(e_platform_t *platform, char *hdf)
+ 	{
+ 		warnx("e_init(): Error parsing Hardware Definition File (HDF).");
+ 		return E_ERR;
+ 	}
++	return E_OK;
+ }
+ 
+--- a/e-utils/src/e-reset.c
++++ b/e-utils/src/e-reset.c
+@@ -27,5 +27,6 @@
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #include <e-hal.h>
+ 
+--- a/e-utils/src/e-write.c
++++ b/e-utils/src/e-write.c
+@@ -117,7 +117,8 @@ int main(int argc, char *argv[])
+ 	if (argc < args)
+ 		do {
+ 			printf("[0x%08x] = ", addr);
+-			gets(buf);
++			if (!fgets(buf, sizeof buf, stdin))
++				break;
+ 			trim_str(buf);
+ 			if (strlen(buf) == 0)
+ 				break;
+@@ -162,9 +163,10 @@
+ 
+ void trim_str(char *a)
+ {
++    char *start = a;
+     char *b = a;
+     while (isspace(*b))   ++b;
+     while (*b)            *a++ = *b++;
+     *a = '\0';
+-    while (isspace(*--a)) *a = '\0';
++    while (a > start && isspace((unsigned char)a[-1])) *--a = '\0';
+ }

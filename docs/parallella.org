@@ -23,7 +23,8 @@ Both DTs reserve the Epiphany shared-memory window: physical =0x3e000000=,
 size =0x02000000=, mapped on the Epiphany side at =0x8e000000=.
 The =epiphany= group grants access to the driver's =/dev/epiphany/*= nodes;
 add accelerator users to that supplementary group in the inherited OS.
-The host library/compiler SDK is a separate application dependency.
+See [[file:epiphany.org][Programming Epiphany]] for optional SDK packages, API resources and a
+compile/run example.
 
 ** Firmware prerequisite
 

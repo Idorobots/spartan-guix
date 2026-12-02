@@ -7,6 +7,7 @@ TESTS := $(sort $(wildcard tests/*.scm))
 .PHONY: check check-image check-discovery check-image-derivation
 .PHONY: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5
 .PHONY: check-image-parallella check-discovery-parallella check-parallella-kernel
+.PHONY: check-epiphany-sdk
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
 # installed channel profile, e.g. make check GUIX_LOAD_FLAGS='-L ../nonguix'.
@@ -55,6 +56,9 @@ check-discovery-parallella:
 check-parallella-kernel:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --target=arm-linux-gnueabihf \
 		--no-grafts -f ci/parallella-kernel-check.scm
+
+check-epiphany-sdk:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/epiphany-sdk-check.scm
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:

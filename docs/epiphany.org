@@ -1,0 +1,97 @@
+* Programming Epiphany
+
+An application normally consists of a Linux host program and a separate
+Epiphany program. The host uses =e-hal= / =e-loader= to reset a workgroup, load
+an ELF executable and exchange data with the cores. Epiphany code uses =e-lib=
+for core IDs, DMA, timers, interrupts and synchronization.
+
+** Resources
+
+- [[https://www.adapteva.com/docs/epiphany_sdk_ref.pdf][Epiphany SDK reference manual]]: host API, device API, memory model and tools.
+- [[https://github.com/adapteva/epiphany-examples/tree/2016.11][Upstream SDK examples]]: hello world, matrix multiplication, DMA, multicore
+  synchronization, mesh communication and hardware tests.
+- [[https://github.com/adapteva/epiphany-libs/tree/epiphany-libs-esdk-2016.11][SDK libraries and board-support files]]: API headers, linker scripts and
+  platform descriptions matching the packaged release.
+- [[https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/Adapteva-Epiphany-Options.html][GCC Epiphany options]]: compiler-specific architecture and optimization options.
+- [[https://github.com/adapteva/epiphany-sdk/tree/2016.11][Upstream SDK build project]]: reference for the original SDK organization.
+
+These are historical SDK resources. The packages use the pinned 2016.11
+library release with GNU GCC 14, Binutils and Newlib, and apply compatibility
+fixes for current host tools. Original examples often assume an
+=$EPIPHANY_HOME/tools/host= layout; the commands below use the Guix packages'
+pkg-config file and BSP search path instead.
+
+** Packages
+
+All entry points are in =(spartan packages epiphany)=.
+
+| Package | Contents / where it runs |
+|---------+--------------------------|
+| =epiphany-binutils= | Target assembler, linker and ELF inspection tools, running on the development machine. |
+| =epiphany-gcc= | GNU C cross compiler targeting =epiphany-elf=. |
+| =epiphany-newlib= | Epiphany C library, startup code and libgloss support. |
+| =epiphany-device-libs= | =e-lib= compiled for the Epiphany cores. |
+| =epiphany-bsp= | Hardware descriptions and =internal.ldf=, =fast.ldf= and =legacy.ldf= linker scripts. |
+| =epiphany-toolchain= | Complete target C toolchain with embedded target include/library paths and =e-gcc= aliases. |
+| =epiphany-host-libs= | Linux =e-hal=, =e-loader=, =e-server= and diagnostic utilities, plus =epiphany-hal.pc=. |
+| =epiphany-sdk= | Development environment combining the toolchain and host software. |
+| =epiphany-examples= | Upstream source examples and a small Guix build/run example. |
+
+These are opt-in application packages. The Parallella barebones OS supplies
+the kernel driver and device permissions; select the development packages with
+=guix shell= or add them to an inherited host configuration.
+
+** Build a minimal example on the Parallella
+
+With the channel installed:
+
+#+begin_src sh
+guix shell epiphany-sdk epiphany-examples gcc-toolchain pkg-config make
+cp -r "$(guix build epiphany-examples)/share/epiphany/examples/guix" epiphany-example
+chmod -R u+w epiphany-example
+cd epiphany-example
+make
+./host --describe
+./host ./device.elf
+#+end_src
+
+=make= uses the Linux C compiler for =host= and =e-gcc= for =device.elf=.
+It locates the BSP using =EPIPHANY_HDF=, supplied by the BSP package's search
+path. =internal.ldf= places this small device program in local SRAM; a mailbox
+at offset =0x6000= returns the core ID to the host. A successful hardware run
+prints =Epiphany core 0x808 executed the device program=.
+
+=--describe= only reads the configured platform description. The normal run
+resets the accelerator and loads the program on core (0,0), so run it when no
+other Epiphany application owns the device. The example uses a bounded wait
+and reports load/read failures.
+
+The host software opens =/dev/epiphany/mesh0=. Use an account in the Parallella
+OS's =epiphany= group; after changing group membership, start a new login
+session. The SDK's driver UAPI header matches the one supplied with the
+Parallella kernel. The installed Parallella E16G3 1GB BSP is the host library's default,
+and =EPIPHANY_HDF= can explicitly select another description. Its external
+memory window is =0x8e000000=, size =0x02000000=, matching the board DT/eLink map.
+
+** Desktop development
+
+=epiphany-toolchain= also runs on a desktop development machine. Device ELF
+files target the same Epiphany cores regardless of the compiler host. The
+Linux host application and =epiphany-host-libs= must be built for the machine
+that will actually access the accelerator. For example, the library can be
+cross-built with:
+
+#+begin_src sh
+guix build --target=arm-linux-gnueabihf epiphany-host-libs
+#+end_src
+
+Use the corresponding Linux cross compiler for the host application; keep
+its pkg-config paths separate from desktop libraries. A desktop build of
+the host utilities can inspect configuration but has no physical accelerator.
+
+** Checks
+
+=make check-epiphany-sdk= compiles and links both halves of the Guix example,
+checks the device ELF header, and runs host platform-description initialization
+with both the exported BSP path and the compiled-in default. Actual loading,
+DMA, multicore execution and timing require the physical board.

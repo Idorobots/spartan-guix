@@ -78,6 +78,17 @@ Supports ext2/3/4, Btrfs and bcachefs on plain partitions with adjacent free
 space. Each instance runs after its filesystem is mounted; LVM and multi-device
 filesystems are outside its scope.
 
+*** Development packages
+
+| Module | Package | Purpose |
+|--------+---------+---------|
+| =(spartan packages epiphany)= | =epiphany-toolchain= | Epiphany GNU C toolchain, Newlib, device libraries and board linker scripts. |
+| =(spartan packages epiphany)= | =epiphany-host-libs= | Linux host libraries, program loader, debug server and diagnostic utilities. |
+| =(spartan packages epiphany)= | =epiphany-sdk= | Combined opt-in toolchain and Linux host development environment. |
+| =(spartan packages epiphany)= | =epiphany-examples= | Upstream SDK examples and a Guix compile/run example. |
+
+See [[file:docs/epiphany.org][Programming Epiphany]] for the component packages, API references and usage.
+
 *** Compatibility packages
 
 | Module | Package | Purpose |
