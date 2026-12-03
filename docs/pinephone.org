@@ -10,7 +10,7 @@ U-Boot discovers the installed memory.  The PinePhone Pro is different hardware.
 | Module | Entry points |
 |--------+--------------|
 | =(gnu system images pinephone)= | =pinephone-barebones-os=, =pinephone-image-type=, =pinephone-barebones-raw-image= |
-| =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware=, =pinephone-modem-efs-recovery= |
+| =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware=, =pinephone-modem-stock-firmware=, =pinephone-modem-efs-recovery= |
 | =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= |
 | =(spartan packages phosh)= | =phosh=, =phoc=, =phosh-session-manager=, =gmobile-next=, =feedbackd-next=, =polkit-next= |
 | =(spartan packages phone-apps)= | =chatty-mobile=, =calls-mobile=, =gnome-contacts= |
@@ -135,6 +135,58 @@ It targets the phone's USB-connected modem; run it with only that fastboot
 device attached.  Read the upstream [[https://github.com/the-modem-distro/pinephone_modem_sdk/blob/0.8.0/docs/FLASHING.md][flashing]] and [[https://github.com/the-modem-distro/pinephone_modem_sdk/blob/0.8.0/docs/RECOVERY.md][stock recovery]] instructions first,
 including the applicable ADSP version and power requirements.  Hardware firmware
 replacement is independent of Guix system-generation rollback.
+
+** Optional stock firmware and ADSP image
+
+=pinephone-modem-stock-firmware= packages the
+=EG25GGBR07A08M2G_30.006.30.006= branch of
+[[https://github.com/Biktorgj/quectel_eg25_recovery/tree/EG25GGBR07A08M2G_30.006.30.006][Biktorgj's stock firmware recovery mirror]], pinned to commit
+=8b89b7d9ecf4af74674eb56c62aad8ca3f69aece=.  Guix fetches the commit archive from
+GitHub and checks its SHA-256; the binaries are not vendored in this channel.
+The recipe verifies the supplied files against the vendor's MD5 manifest before
+and after installation.  The original =md5.txt= is preserved, alongside a
+normalized =firmware.md5= covering =contents.xml= and the complete =update/=
+tree.  Upstream's obsolete =upgrade/targetfiles.zip= entry refers to a file
+absent from the selected commit and is omitted from the normalized manifest.
+
+#+begin_src sh
+guix install pinephone-modem-stock-firmware fastboot
+firmware="$(guix build pinephone-modem-stock-firmware)/share/pinephone-modem-stock-firmware"
+#+end_src
+
+From an uninstalled channel checkout:
+
+#+begin_src sh
+guix build -L modules -e '(@ (spartan packages pinephone) pinephone-modem-stock-firmware)'
+#+end_src
+
+The payload preserves the upstream directory layout:
+
+- =$firmware/update/NON-HLOS.ubi=: ADSP/baseband firmware =30.006.30.006=,
+  usable with the community modem firmware.
+- =$firmware/update/=: stock bootloader, kernel, recovery, system and userdata
+  images; TrustZone, RPM and SBL images; and the EDL programmer/partition files.
+- =$firmware/contents.xml=: vendor image-set metadata for recovery tools.
+- =share/doc/pinephone-modem-stock-firmware/=: upstream README, board photo and
+  both release-note PDFs.  The README documents fastboot and EDL recovery.
+
+To replace only the ADSP/baseband image while retaining the community firmware,
+enter the modem's fastboot mode using its actual AT port or ADB as described in
+the EFS section below, then run with device-access permissions:
+
+#+begin_src sh
+fastboot flash modem "$firmware/update/NON-HLOS.ubi" && fastboot reboot
+#+end_src
+
+For full stock restoration, follow the [[https://github.com/the-modem-distro/pinephone_modem_sdk/blob/0.8.0/docs/RECOVERY.md][community firmware's stock-recovery order]]
+and the installed upstream documentation.  The stock bootloader is restored
+only after the required stock images have been flashed.  Fastboot and EDL host
+tools are separate packages; the firmware package supplies the recovery data.
+The mirror's prebuilt host executables, automatic installer and =flashstock=
+script are not installed.  Both barebones and Phosh profiles leave this package
+opt-in, and installation never flashes the modem.  The mirrored proprietary
+firmware has no accompanying license grant, so its package license is recorded
+as unknown.
 
 ** Optional EFS recovery
 
@@ -311,6 +363,8 @@ expressed by recipes or externally fetched patches.
   and platform factories, selecting PinePhone/A64 configurations.
 - eg25-manager: [[https://gitlab.com/mobian1/eg25-manager][Mobian]], release 0.5.2, GPL-3.0-or-later.
 - Optional modem payload: [[https://github.com/the-modem-distro/pinephone_modem_sdk][The Modem Distro / Biktorgj]], release 0.8.0.
+- Optional stock firmware: [[https://github.com/Biktorgj/quectel_eg25_recovery/tree/8b89b7d9ecf4af74674eb56c62aad8ca3f69aece][Biktorgj's Quectel EG25-G recovery mirror]], branch
+  =EG25GGBR07A08M2G_30.006.30.006= at the pinned commit above.
 - Optional EFS recovery: The Modem Distro / Biktorgj's
   [[https://web.archive.org/web/20260720200824/https://themodemdistro.com/packs/efs_recovery.tar.gz][archived recovery package]], preserved verbatim in this channel.
 - Phosh, Phoc and dependency recipes: adapted from [[https://github.com/shegeley/x-files/tree/b0817cbd3cba5b5ed4e1bb75e3d448f8e364453c][shegeley/x-files]],
@@ -329,6 +383,7 @@ make check-phosh                 # Native headless shell and audio session check
 make check-phosh-audio           # Audio startup, ALSA playback and logout alone
 make check-phone-apps            # Build the three optional applications
 make check-pinephone-efs-recovery # Verify the local archive and installed images
+make check-pinephone-stock-firmware # Fetch and verify the stock recovery images
 # Requires the channel installed in Guix's channel profile:
 make check-discovery-pinephone
 #+end_src

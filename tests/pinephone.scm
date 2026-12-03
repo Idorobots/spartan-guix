@@ -70,6 +70,7 @@
                                  (member (package-name p)
                                          '("phosh" "phoc" "pipewire" "wireplumber"
                                            "pinephone-modem-firmware"
+                                           "pinephone-modem-stock-firmware"
                                            "pinephone-modem-efs-recovery"))))
                           (profile os))))) systems))
 
@@ -77,13 +78,14 @@
   (keyboard-layout-model (operating-system-keyboard-layout pinephone-barebones-os)))
 
 (define desktop (with-phosh pinephone-barebones-os))
-(test-assert "phone applications and EFS recovery remain opt-in in all profiles"
+(test-assert "phone applications and recovery firmware remain opt-in in all profiles"
   (every (lambda (os)
            (not (any (lambda (p)
                        (and (package? p)
                             (member (package-name p)
                                     '("chatty" "chatty-mobile" "calls" "calls-mobile"
-                                      "gnome-contacts" "pinephone-modem-efs-recovery"))))
+                                      "gnome-contacts" "pinephone-modem-efs-recovery"
+                                      "pinephone-modem-stock-firmware"))))
                      (profile os))))
          (cons desktop systems)))
 
@@ -134,7 +136,8 @@
 (test-assert "shared mobile-broadband and UI sources are external origins"
   (every (lambda (p) (origin? (package-source p)))
          (list linux-pinephone u-boot-pinephone crust-pinephone eg25-manager
-               pinephone-modem-firmware phosh phoc phosh-session-manager gmobile-next feedbackd-next
+               pinephone-modem-firmware pinephone-modem-stock-firmware
+               phosh phoc phosh-session-manager gmobile-next feedbackd-next
                polkit-next libmbim-next libqmi-next modem-manager-next)))
 
 ;; Exercise the real Extlinux generator: DTB, kernel, initrd and boot arguments

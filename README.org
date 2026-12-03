@@ -47,6 +47,7 @@ services.
 | =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone= | Original Allwinner A64 PinePhone kernel and self-contained SD bootstrap. |
 | =(spartan packages pinephone)= | =eg25-manager= | EG25-G modem power sequencing and sleep coordination. |
 | =(spartan packages pinephone)= | =pinephone-modem-firmware= | Optional externally fetched community firmware release and explicit flashing tool. |
+| =(spartan packages pinephone)= | =pinephone-modem-stock-firmware= | Opt-in Quectel EG25-G stock firmware 30.006.30.006, including ADSP and full recovery images from a pinned GitHub commit. |
 | =(spartan packages pinephone)= | =pinephone-modem-efs-recovery= | Opt-in EG25-G EFS recovery bootloader and placeholder image from a repository-local archive. |
 
 

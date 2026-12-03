@@ -21,7 +21,8 @@
   #:use-module (spartan packages mobile-broadband)
   #:export (linux-pinephone %pinephone-kernel-options
             crust-pinephone u-boot-pinephone eg25-manager
-            pinephone-modem-firmware pinephone-modem-efs-recovery))
+            pinephone-modem-firmware pinephone-modem-stock-firmware
+            pinephone-modem-efs-recovery))
 
 (define %pinephone-kernel-options
   ;; Augment upstream's pinephone_defconfig with Guix initrd support and the
@@ -249,6 +250,87 @@ release and an explicitly invoked flashing command.  Installing it never
 flashes the modem.  Existing Qualcomm TrustZone and ADSP firmware remains on
 the modem; it is not replaced by this package.")
     (license (list license:gpl2 license:gpl3 license:bsd-3))))
+
+;; Quectel stock recovery images mirrored by Biktorgj, from branch
+;; EG25GGBR07A08M2G_30.006.30.006.  Pin its commit rather than a moving branch.
+;; NON-HLOS.ubi is the ADSP/baseband image used with the community firmware;
+;; the complete update/ tree and contents.xml also support stock/EDL recovery.
+(define pinephone-modem-stock-firmware
+  (let ((commit "8b89b7d9ecf4af74674eb56c62aad8ca3f69aece"))
+    (package
+      (name "pinephone-modem-stock-firmware")
+      (version "30.006.30.006")
+      (source
+       (origin
+         (method url-fetch)
+         (uri (string-append
+               "https://codeload.github.com/Biktorgj/quectel_eg25_recovery/tar.gz/"
+               commit))
+         (file-name (string-append "quectel-eg25-recovery-" version ".tar.gz"))
+         (sha256 (base32 "1phx30sgc4lq21l20sl20lbrr3lr738iy191gv10rqc6g3ivrnxd"))))
+      (build-system copy-build-system)
+      (arguments
+       (list
+        #:strip-binaries? #f
+        #:validate-runpath? #f
+        #:patch-shebangs? #f
+        #:install-plan
+        #~'(("update" "share/pinephone-modem-stock-firmware/update")
+            ("contents.xml" "share/pinephone-modem-stock-firmware/")
+            ("md5.txt" "share/pinephone-modem-stock-firmware/")
+            ("firmware.md5" "share/pinephone-modem-stock-firmware/")
+            ("README.md" "share/doc/pinephone-modem-stock-firmware/")
+            ("board.jpg" "share/doc/pinephone-modem-stock-firmware/"))
+        #:phases
+        #~(modify-phases %standard-phases
+            (add-after 'unpack 'verify-firmware
+              (lambda _
+                (use-modules (ice-9 rdelim) (srfi srfi-13))
+                ;; Convert the vendor's DOS-path manifest to md5sum format.
+                ;; It also lists upgrade/targetfiles.zip, absent upstream and
+                ;; not part of this package.  Keep the original md5.txt intact.
+                (call-with-output-file "firmware.md5"
+                  (lambda (output)
+                    (call-with-input-file "md5.txt"
+                      (lambda (input)
+                        (let loop ((line (read-line input)))
+                          (unless (eof-object? line)
+                            (let ((fields (string-split (string-trim-right line) #\:)))
+                              (when (and (= 3 (length fields))
+                                         (string=? "FILE" (car fields))
+                                         (or (string=? "\\contents.xml" (cadr fields))
+                                             (string-prefix? "\\update\\" (cadr fields))))
+                                (format output "~a  ~a~%" (caddr fields)
+                                        (string-map
+                                         (lambda (c) (if (char=? c #\\) #\/ c))
+                                         (substring (cadr fields) 1)))))
+                            (loop (read-line input))))))))
+                (invoke "md5sum" "--check" "firmware.md5")))
+            (add-after 'install 'install-release-notes
+              (lambda _
+                (for-each
+                 (lambda (file)
+                   (install-file file
+                                 (string-append #$output
+                                                "/share/doc/pinephone-modem-stock-firmware")))
+                 (find-files "." "\\.pdf$"))))
+            (add-after 'install-release-notes 'verify-installed-firmware
+              (lambda _
+                (with-directory-excursion
+                    (string-append #$output "/share/pinephone-modem-stock-firmware")
+                  (invoke "md5sum" "--check" "firmware.md5")))))))
+      (home-page "https://github.com/Biktorgj/quectel_eg25_recovery")
+      (synopsis "Quectel EG25-G stock modem firmware and recovery images")
+      (description
+       "This package installs the stock EG25GGBR07A08M2G_30.006.30.006 firmware
+mirrored by Biktorgj.  It includes the NON-HLOS.ubi ADSP/baseband image, stock
+bootloader, kernels, filesystems, and EDL programmer and partition data, with
+upstream recovery documentation and release notes.  The firmware is fetched
+from a fixed GitHub commit and installed without modifying the images.
+Installation does not flash the modem.  Flashing tools are installed separately.")
+      ;; The mirror has no license grant; contents.xml identifies proprietary
+      ;; Qualcomm material.  Do not assign the community firmware's licenses.
+      (license #f))))
 
 (define (pinephone-file name)
   (local-file
