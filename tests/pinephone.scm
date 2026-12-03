@@ -1,0 +1,135 @@
+(use-modules (gnu)
+             (gnu image)
+             (gnu services)
+             (gnu services dbus)
+             (gnu services desktop)
+             (gnu services networking)
+             (gnu services shepherd)
+             (gnu system image)
+             (gnu system images pinephone)
+             (gnu system keyboard)
+             (guix derivations)
+             (guix gexp)
+             (guix grafts)
+             (guix monads)
+             (guix packages)
+             (guix platform)
+             (guix store)
+             (ice-9 textual-ports)
+             (spartan bootloader pinephone)
+             (spartan packages mobile-broadband)
+             (spartan packages phosh)
+             (spartan packages pinephone)
+             (spartan services phosh)
+             (spartan services pinephone)
+             (spartan system build-policy)
+             (srfi srfi-1)
+             (srfi srfi-64))
+
+(test-begin "pinephone")
+
+(define image-os (operating-system-for-image pinephone-barebones-raw-image))
+(define systems (list pinephone-barebones-os image-os))
+(define (profile os)
+  (service-value (fold-services (operating-system-services os)
+                               #:target-type profile-service-type)))
+(define (count-kind os kind)
+  (count (lambda (s) (eq? kind (service-kind s))) (operating-system-user-services os)))
+
+(test-equal "PinePhone is an AArch64 image" "aarch64-linux"
+  (platform-system (image-platform pinephone-barebones-raw-image)))
+
+(test-assert "service graphs and Cortex-A53 policy survive image conversion"
+  (every (lambda (os)
+           (and (eq? %pinephone-build-policy (operating-system-build-policy os))
+                (service? (fold-services (operating-system-services os))))) systems))
+
+(test-assert "persistent root starts beyond the reserved raw bootstrap"
+  (let ((partitions (image-partitions pinephone-barebones-raw-image)))
+    (and (eq? 'mbr (image-partition-table-type pinephone-barebones-raw-image))
+         (not (image-volatile-root? pinephone-barebones-raw-image))
+         (= 1 (length partitions))
+         (= (* 4 1024 1024) (partition-offset (car partitions)))
+         (string=? "ext4" (partition-file-system (car partitions)))
+         (string=? "Guix" (partition-label (car partitions))))))
+
+(test-assert "barebones has one network owner, Wi-Fi and modem power management"
+  (every (lambda (os)
+           (and (zero? (count-kind os dhcpcd-service-type))
+                (every (lambda (kind) (= 1 (count-kind os kind)))
+                       (list network-manager-service-type wpa-supplicant-service-type
+                             modem-manager-service-type eg25-manager-service-type
+                             elogind-service-type ntp-service-type)))) systems))
+
+(test-assert "desktop and firmware flasher are absent from barebones profiles"
+  (every (lambda (os)
+           (and (zero? (count-kind os greetd-service-type))
+                (not (any (lambda (p)
+                            (and (package? p)
+                                 (member (package-name p)
+                                         '("phosh" "phoc" "pinephone-modem-firmware"))))
+                          (profile os))))) systems))
+
+(test-equal "keyboard XKB model is converted for the console" "ppkb"
+  (keyboard-layout-model (operating-system-keyboard-layout pinephone-barebones-os)))
+
+(define desktop (with-phosh pinephone-barebones-os))
+(test-assert "optional Phosh composes a complete service graph without duplicates"
+  (and (service? (fold-services (operating-system-services desktop)))
+       (= 1 (count-kind desktop network-manager-service-type))
+       (= 1 (count-kind desktop modem-manager-service-type))
+       (= 1 (count-kind desktop elogind-service-type))
+       (= 1 (count-kind desktop greetd-service-type))))
+
+(test-assert "Phosh uses the updated Polkit and exposes the shell in its profile"
+  (and (any (lambda (p) (and (package? p) (string=? "phosh" (package-name p))))
+            (profile desktop))
+       (let ((s (find (lambda (s) (eq? polkit-service-type (service-kind s)))
+                      (operating-system-user-services desktop))))
+         (string=? "polkit-next"
+                   (package-name ((@@ (gnu services dbus) polkit-configuration-polkit)
+                                  (service-value s)))))))
+
+(test-assert "shared mobile-broadband and UI sources are external origins"
+  (every (lambda (p) (origin? (package-source p)))
+         (list linux-pinephone u-boot-pinephone crust-pinephone eg25-manager
+               pinephone-modem-firmware phosh phoc phosh-session-manager gmobile-next feedbackd-next
+               polkit-next libmbim-next libqmi-next modem-manager-next)))
+
+;; Exercise the real Extlinux generator: DTB, kernel, initrd and boot arguments
+;; must stay paired for both the current and rollback system generations.
+(define fixture (file-union "pinephone-test-kernel" '()))
+(define (entry suffix)
+  (menu-entry
+    (label (string-append "Guix " suffix))
+    (linux (file-append fixture (string-append "/" suffix "/Image")))
+    (initrd (file-append fixture (string-append "/" suffix "/initrd")))
+    (linux-arguments (list "console=ttyS0,115200" #~(string-append "--system=" #$suffix)))))
+
+(with-store store
+  (parameterize ((%graft? #f))
+    (let* ((keymap (keyboard-layout->console-keymap
+                    (operating-system-keyboard-layout pinephone-barebones-os)))
+           (drv (run-with-store store (lower-object keymap))))
+      (build-derivations store (list drv))
+      (test-assert "PinePhone keyboard model produces an actual console keymap"
+        (string-contains (call-with-input-file (derivation->output-path drv) get-string-all)
+                         "keycode")))
+    (let* ((config (bootloader-configuration (bootloader u-boot-pinephone-bootloader)))
+           (file ((bootloader-configuration-file-generator u-boot-pinephone-bootloader)
+                  config (list (entry "current")) #:old-entries (list (entry "previous"))))
+           (drv (run-with-store store (lower-object file))))
+      (build-derivations store (list drv))
+      (let ((text (call-with-input-file (derivation->output-path drv) get-string-all)))
+        (test-assert "Extlinux pairs generation-specific DT directories and boot artifacts"
+          (every (lambda (fragment) (string-contains text fragment))
+                 '("/current/Image" "/previous/Image" "/current/initrd" "/previous/initrd"
+                   "/current/lib/dtbs" "/previous/lib/dtbs" "--system=current" "--system=previous")))))
+    (let* ((launcher (phosh-session))
+           (drv (run-with-store store (lower-object launcher "x86_64-linux"))))
+      ;; Lowering validates the runtime closure without building the desktop.
+      (test-assert "session launcher lowers with its explicit package references" (derivation? drv)))))
+
+(define runner (test-runner-current))
+(test-end "pinephone")
+(exit (if (zero? (test-runner-fail-count runner)) 0 1))

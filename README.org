@@ -27,6 +27,11 @@ services.
 | =(spartan packages mainsail)= | =mainsail= | Official pre-built Mainsail web interface. |
 | =(spartan packages nut)= | =nut= | UPS drivers, =upsd= and command-line clients. |
 | =(spartan packages spartan-sensor-mesh)= | =spartan-sensor-mesh=, =spartan-sensor-mesh-ui= | JVM agent and matching web interface. |
+| =(spartan packages phosh)= | =phosh=, =phoc= | Opt-in mobile Wayland shell and compositor, adapted from shegeley/x-files. |
+| =(spartan packages phosh)= | =gmobile-next=, =feedbackd-next=, =polkit-next= | Mobile UI compatibility dependencies. |
+| =(spartan packages phosh)= | =phosh-session-manager= | Optional elogind-backed GNOME session protocol used by Phosh. |
+| =(spartan packages phosh)= | =qrcodegen= | Nayuki C QR library for the Wi-Fi hotspot quick setting. |
+| =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= | Shared mobile-broadband stack for headless and graphical systems. |
 
 *** Firmware & Device support
 | Module                        | Package                         | Purpose                                                                                                   |
@@ -38,6 +43,9 @@ services.
 | =(spartan packages parallella)= | =parallella-bitstream-hdmi-7010=, =parallella-bitstream-headless-7010= | Repository-local XC7Z010/Epiphany-III FPGA images, both retaining USB and eLink. |
 | =(spartan packages ebaz4205)= | =ebaz4205-bitstream-no-crystal=, =ebaz4205-bitstream-with-crystal= | Repository-local EBAZ4205 Ethernet bitstreams, with and without the FPGA-supplied PHY clock. |
 | =(spartan packages ebaz4205)= | =u-boot-ebaz4205=, =u-boot-ebaz4205-with-crystal= | SD-boot U-Boot and SPL with matching DDR, MIO and clock initialization. |
+| =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone= | Original Allwinner A64 PinePhone kernel and self-contained SD bootstrap. |
+| =(spartan packages pinephone)= | =eg25-manager= | EG25-G modem power sequencing and sleep coordination. |
+| =(spartan packages pinephone)= | =pinephone-modem-firmware= | Optional externally fetched community firmware release and explicit flashing tool. |
 
 
 Pi 2 and Pi 3 images include the uncompressed Linux firmware collection;
@@ -66,9 +74,13 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(spartan bootloader ebaz4205)= | =u-boot-ebaz4205-bootloader=, =u-boot-ebaz4205-with-crystal-bootloader= | SD SPL → U-Boot → FPGA configuration → Guix generation boot script. |
 | =(gnu system images ebaz4205)= | =ebaz4205-barebones-os=, =ebaz4205-barebones-raw-image= | Minimal EBAZ4205 system using the generic ARMv7 kernel and an FPGA-supplied PHY clock. |
 | =(gnu system images ebaz4205)= | =ebaz4205-with-crystal-barebones-os=, =ebaz4205-with-crystal-barebones-raw-image= | Matching system and image for crystal-equipped boards. |
+| =(gnu system images pinephone)= | =pinephone-barebones-os=, =pinephone-barebones-raw-image= | Minimal AArch64 PinePhone system with Wi-Fi, LTE modem and keyboard support. |
+| =(spartan services pinephone)= | =eg25-manager-service-type= | Shepherd supervision and modem device rules. |
+| =(spartan services phosh)= | =with-phosh=, =phosh-session= | Opt-in Phosh session using Guix greetd and hardware rendering. |
 
 See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
 See [[file:docs/ebaz4205.org][EBAZ4205 board support]] for SD boot, Ethernet-clock variants and build commands.
+See [[file:docs/pinephone.org][PinePhone board support]] for microSD boot, networking, the keyboard, optional modem firmware and Phosh.
 
 For filesystem growth, reference a filesystem already declared in the host:
 

@@ -1,0 +1,210 @@
+#+title: Original PinePhone support
+
+* Scope and entry points
+
+This targets the original Allwinner A64 PinePhone, including the postmarketOS
+Community Edition (PCB 1.2a).  It uses the =sun50i-a64-pinephone-1.2.dtb=
+device-tree family.  Both 2 GiB and 3 GiB variants use the same boot recipe;
+U-Boot discovers the installed memory.  The PinePhone Pro is different hardware.
+
+| Module | Entry points |
+|--------+--------------|
+| =(gnu system images pinephone)= | =pinephone-barebones-os=, =pinephone-image-type=, =pinephone-barebones-raw-image= |
+| =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware= |
+| =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= |
+| =(spartan packages phosh)= | =phosh=, =phoc=, =phosh-session-manager=, =gmobile-next=, =feedbackd-next=, =polkit-next= |
+| =(spartan services pinephone)= | =eg25-manager-service-type=, =eg25-manager-configuration= |
+| =(spartan services phosh)= | =with-phosh=, =phosh-session= |
+
+* Build and boot
+
+From the Spartan channel checkout, with its Guix/Nonguix dependencies available:
+
+#+begin_src sh
+guix system image -L modules --system=aarch64-linux \
+  -e '(@ (gnu system images pinephone) pinephone-barebones-raw-image)'
+#+end_src
+
+With the channel installed, =--image-type=pinephone-raw= also works with a
+derived operating-system declaration.  As with the other board images, use an
+explicit image value when working solely from an uninstalled =-L= checkout.
+
+Write the resulting raw image to the whole microSD card.  The image is
+self-contained: A64 BootROM -> SPL -> ARM Trusted Firmware / Crust / U-Boot ->
+=/boot/extlinux/extlinux.conf= -> the Guix generation's kernel, DTB and initrd.
+Tow-Boot installation is not a prerequisite.  An existing bootloader may alter
+boot selection; the image's initial target is the microSD boot path rather than
+an eMMC installation procedure.
+
+The MBR is followed by a reserved boot area.  The combined
+=u-boot-sunxi-with-spl.bin= starts at 8 KiB; the persistent ext4 =Guix= partition
+starts at 4 MiB.  The resize service grows that partition into adjacent free
+space on first boot.  There is no separate writable FAT boot partition.
+
+U-Boot uses a conservative 528 MHz DRAM clock.  Its PinePhone board selection
+chooses the 1.2 device tree for 1.2a hardware.  Extlinux's =FDTDIR= is specific to
+each kernel generation, preserving kernel/DT/initrd pairing during rollback.
+Reconfiguration updates Extlinux; replacing raw SPL/U-Boot sectors requires a
+newly flashed image.  Serial console is =ttyS0= at 115200 baud through the
+PinePhone's serial-headphone adapter and appropriate privacy-switch setting.
+
+* Barebones services and unattended host configuration
+
+The base includes =%base-services=, =%base-packages=, NTP, filesystem growth and
+the same Guix substitute-key configuration as the other boards.  It applies
+the existing AArch64/Cortex-A53 build policy.
+
+NetworkManager manages Wi-Fi and cellular connections, with wpa_supplicant,
+ModemManager and eg25-manager.  D-Bus, Polkit and elogind provide their runtime
+infrastructure.  DHCP comes from NetworkManager; a second dhcpcd service must
+not manage the same interfaces.
+
+Realtek firmware comes from Nonguix's =realtek-firmware= package.  The kernel
+uses =rtw88_8723cs= with the matching =rtw88/rtw8703b*= firmware, rather than
+binding the old vendor =8723cs= driver as well.  ANX7688 firmware is reused from
+Nonguix.  The kernel enables compressed-firmware loading.
+
+Keep SSIDs, credentials, SIM PINs, APNs, connection priorities, users, SSH keys
+and discovery services in the host declaration.  Seed NetworkManager keyfiles
+in =/etc/NetworkManager/system-connections= with root-only permissions using
+the host's secret/provisioning mechanism before NetworkManager starts.  A
+predeclared connection with =autoconnect=true= enables unattended networking.
+The reusable image does not invent a wireless network, carrier or login user.
+
+Diagnostics on a configured host:
+
+#+begin_src sh
+nmcli device
+nmcli connection show
+mmcli -L
+mmcli -m 0
+herd status eg25-manager
+#+end_src
+
+The modem index is discovered, not guaranteed to be zero.  Hardware radio
+switches must permit operation.  eg25-manager owns the modem GPIOs and merges
+its externally supplied 1.2 hardware defaults with an optional TOML override:
+
+#+begin_src scheme
+(service eg25-manager-service-type
+         (eg25-manager-configuration
+          (config-file (local-file "eg25-overrides.toml"))))
+#+end_src
+
+Use =modify-services= to override the existing instance.  The kernel's competing
+=modem-power= device is removed by postmarketOS's externally fetched patch;
+the ring-indicator wake input remains.  LTE data support is separate from
+installing dialers, SMS clients and a voice-call audio-routing stack.
+
+* Keyboard case
+
+The kernel includes =pinephone_keyboard=, =ip5xxx_power= and megi's keyboard
+power manager.  Upstream device-tree nodes describe the pogo-pin I2C keyboard
+at 0x15, its interrupt and the subordinate charger at 0x75.  No keyboard firmware
+replacement is required.  The OS's =ppkb= XKB model also supplies its console
+mapping; the optional Phosh session uses the same model.
+
+Test ordinary typing, Fn/AltGr combinations and both battery power supplies on
+the device.  See [[https://pine64.org/documentation/Phone_Accessories/Keyboard/][PINE64's keyboard documentation]] for attachment and charging
+instructions, including using the keyboard's charging port when attached.
+
+* Optional modem firmware replacement
+
+=pinephone-modem-firmware= fetches The Modem Distro's =0.8.0= published firmware
+archive, verifies its fixed SHA-256 and upstream per-file SHA-512 checksums,
+and installs bootloader, kernel, root filesystem and recovery images.  It is a
+package of upstream-built images, not a Guix rebuild of the Yocto distribution.
+Qualcomm TrustZone and ADSP firmware already on the modem remains in use.
+
+The base system uses the firmware already installed in the modem.  Neither
+installing this optional package nor booting/reconfiguring Guix flashes it.
+To intentionally replace it, run on the PinePhone as root, using the actual AT
+port discovered for that modem:
+
+#+begin_src sh
+guix install pinephone-modem-firmware
+pinephone-modem-flash --help
+sudo /path/to/profile/bin/pinephone-modem-flash /dev/ttyUSB2
+#+end_src
+
+The command follows upstream's fastboot sequence and stops on a failed
+flash/reboot command.  Its initial =oem stay= compatibility probe may fail on
+the stock bootloader; after installing the community bootloader it is required.
+It targets the phone's USB-connected modem; run it with only that fastboot
+device attached.  Read the upstream [[https://github.com/the-modem-distro/pinephone_modem_sdk/blob/0.8.0/docs/FLASHING.md][flashing]] and [[https://github.com/the-modem-distro/pinephone_modem_sdk/blob/0.8.0/docs/RECOVERY.md][stock recovery]] instructions first,
+including the applicable ADSP version and power requirements.  Hardware firmware
+replacement is independent of Guix system-generation rollback.
+
+* Optional Phosh session
+
+The barebones OS contains neither Phosh/Phoc nor their session/desktop stack.
+For the package alone:
+
+#+begin_src sh
+guix install phosh
+#+end_src
+
+For a configured host, apply the opt-in helper after declaring its accounts:
+
+#+begin_src scheme
+(use-modules (gnu) (gnu system images pinephone) (spartan services phosh))
+
+(with-phosh
+ (operating-system
+   (inherit pinephone-barebones-os)
+   ;; Add this host's users, credentials and network provisioning here.
+   (host-name "pinephone-worker")))
+#+end_src
+
+This adds greetd on VT7 with a normal login prompt, Phosh/Phoc, GNOME settings
+and session components, feedbackd, UPower and audio support.  The dedicated
+=phosh-session-manager= uses upstream GNOME Session 46 with Guix's existing
+elogind patch: the pinned Guix =gnome-session-shepherd= does not implement
+Phosh's =--session= selection.  GNOME Shell's settings schemas are selected
+without installing its competing autostart entry.  Pass
+=#:autologin-user "your-declared-user"= to choose autologin explicitly.  The
+helper preserves the existing networking stack and aligns Polkit and
+ModemManager with the package dependencies.  It does not create an account or
+set a password.  GPU rendering is selected normally; the reference VM's forced
+=WLR_RENDERER=pixman= is not applied.  The session does not require an on-screen
+keyboard daemon; the physical keyboard remains usable.
+
+* External sources and attribution
+
+All kernel, firmware, bootloader, daemon and UI sources are external fixed-hash
+Guix origins.  This channel vendors no PinePhone upstream source tree, device
+tree, firmware binary or keymap.  Integration changes are expressed by recipes
+or externally fetched patches.
+
+- Kernel: [[https://codeberg.org/megi/linux][Ondrej Jirman's Allwinner tree]], tag
+  =orange-pi-6.17-20251026-1441= (Linux 6.17.5), using its =pinephone_defconfig=.
+- Modem DT integration: [[https://gitlab.com/postmarketOS/pmaports/-/tree/164e9f010dcf56642d8e6f422a994b927ae23f38][postmarketOS pmaports]], Clayton Craft's modem-power removal
+  patch at =164e9f010dcf56642d8e6f422a994b927ae23f38=; also used by Mobile NixOS.
+- U-Boot, ARM Trusted Firmware and Crust: existing pinned Guix package sources
+  and platform factories, selecting PinePhone/A64 configurations.
+- eg25-manager: [[https://gitlab.com/mobian1/eg25-manager][Mobian]], release 0.5.2, GPL-3.0-or-later.
+- Optional modem payload: [[https://github.com/the-modem-distro/pinephone_modem_sdk][The Modem Distro / Biktorgj]], release 0.8.0.
+- Phosh, Phoc and dependency recipes: adapted from [[https://github.com/shegeley/x-files/tree/b0817cbd3cba5b5ed4e1bb75e3d448f8e364453c][shegeley/x-files]],
+  =src/x-files/packages/phosh.scm= and =src/x-files/services/phosh.scm=,
+  GPLv3.  Derived Scheme modules carry =GPL-3.0-only= notices.  Changes include
+  Guix's existing greetd, shared modem dependencies, corrected library paths,
+  download-free Meson subprojects, runtime wrapping and hardware rendering.
+  The QEMU/UEFI demonstration OS and its credentials are not used.
+
+* Validation
+
+#+begin_src sh
+make check
+make check-image-pinephone check-pinephone-kernel check-pinephone-bootstrap check-pinephone-packages
+make check-phosh                 # Native headless shell startup smoke test
+# Requires the channel installed in Guix's channel profile:
+make check-discovery-pinephone
+#+end_src
+
+Structural tests exercise service composition, desktop exclusion, persistent
+partition layout, source origins and generation-specific Extlinux output.  The
+kernel check compiles the actual 1.2 DTB and radio, modem, keyboard, charger and
+SD objects.  Successful package builds and image lowering do not demonstrate
+physical boot.  Validate cold boot, SD/eMMC access, Wi-Fi association/DHCP,
+LTE data, shutdown and suspend/resume, keyboard Fn mappings/charging, and optional
+Phosh rendering on the phone before relying on it as a cluster node.

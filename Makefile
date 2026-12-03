@@ -9,6 +9,8 @@ TESTS := $(sort $(wildcard tests/*.scm))
 .PHONY: check-image-parallella check-discovery-parallella check-parallella-kernel
 .PHONY: check-epiphany-sdk
 .PHONY: check-image-ebaz4205 check-discovery-ebaz4205 check-ebaz4205-assets check-ebaz4205-kernel
+.PHONY: check-image-pinephone check-discovery-pinephone check-pinephone-kernel check-pinephone-packages check-pinephone-bootstrap
+.PHONY: check-phosh
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
 # installed channel profile, e.g. make check GUIX_LOAD_FLAGS='-L ../nonguix'.
@@ -18,7 +20,7 @@ check:
 	done
 
 # Check the native graph's next build stage without realizing graft inputs.
-check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5 check-image-parallella check-image-ebaz4205
+check-image: check-image-armhf check-image-a53 check-image-aarch64 check-image-rpi5 check-image-parallella check-image-ebaz4205 check-image-pinephone
 
 check-image-armhf:
 	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=armhf-linux \
@@ -79,6 +81,31 @@ check-ebaz4205-assets:
 check-ebaz4205-kernel:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --target=arm-linux-gnueabihf \
 		--no-grafts -f ci/ebaz4205-kernel-check.scm
+
+check-image-pinephone:
+	$(GUIX) system image -L modules $(GUIX_LOAD_FLAGS) --system=aarch64-linux --dry-run \
+		-e '(@ (gnu system images pinephone) pinephone-barebones-raw-image)'
+
+check-discovery-pinephone:
+	$(GUIX) system image $(GUIX_LOAD_FLAGS) --system=aarch64-linux --image-type=pinephone-raw --dry-run \
+		-e '(@ (gnu system images pinephone) pinephone-barebones-os)'
+
+check-pinephone-kernel:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --target=aarch64-linux-gnu \
+		--no-grafts -f ci/pinephone-kernel-check.scm
+
+check-pinephone-bootstrap:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/pinephone-bootstrap-check.scm
+
+check-pinephone-packages:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts \
+		-e '(@ (spartan packages pinephone) u-boot-pinephone)' \
+		-e '(@ (spartan packages pinephone) eg25-manager)' \
+		-e '(@ (spartan packages pinephone) pinephone-modem-firmware)' \
+		-e '(@ (spartan packages phosh) phosh)'
+
+check-phosh:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/phosh-check.scm
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:

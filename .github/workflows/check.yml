@@ -38,6 +38,10 @@ jobs:
       - name: Run channel regression tests
         run: make check GUIX='guix time-machine -C channels-ci.scm --'
       - name: Dry-run board images and named discovery
-        run: make check-image check-discovery check-discovery-parallella GUIX='guix time-machine -C channels-ci.scm --'
+        run: make check-image check-discovery check-discovery-parallella check-discovery-pinephone GUIX='guix time-machine -C channels-ci.scm --'
       - name: Cross-compile Parallella device trees and peripheral drivers
         run: make check-parallella-kernel GUIX='guix time-machine -C channels-ci.scm --'
+      - name: Check PinePhone device tree, drivers and raw SD bootstrap
+        run: make check-pinephone-kernel check-pinephone-bootstrap GUIX='guix time-machine -C channels-ci.scm --'
+      - name: Build optional Phosh and check headless shell startup
+        run: make check-phosh GUIX='guix time-machine -C channels-ci.scm --'
