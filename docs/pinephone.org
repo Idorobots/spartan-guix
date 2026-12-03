@@ -169,6 +169,40 @@ set a password.  GPU rendering is selected normally; the reference VM's forced
 =WLR_RENDERER=pixman= is not applied.  The session does not require an on-screen
 keyboard daemon; the physical keyboard remains usable.
 
+** PipeWire audio
+
+=with-phosh= supplies PipeWire, WirePlumber and the =pipewire-pulse=
+PulseAudio-protocol server.  The Phosh launcher starts a session-scoped user
+Shepherd that supervises all three, starts the clients after PipeWire and stops
+them when the session exits.  Audio and Phosh share a session D-Bus.  No separate
+Guix Home declaration or manual first-login commands are needed.  Services use
+absolute store paths and restart failed processes.  This private supervisor's
+socket and log live in =$XDG_RUNTIME_DIR/phosh-audio/=, separately from any
+general-purpose user Shepherd.
+
+ALSA's default playback/capture device uses PipeWire, with explicit store paths
+to its ALSA plugins.  PulseAudio clients such as Phosh use =pipewire-pulse=.
+The session disables PulseAudio autospawning and masks its desktop autostart
+entry; the helper also replaces an existing =pulseaudio-service-type= and
+preserves host-specific ALSA options.  PulseAudio client libraries remain normal
+application dependencies.  If the host separately manages audio through Guix
+Home or custom startup scripts, give the Phosh session sole ownership of these
+three processes instead of starting another audio stack in parallel.
+
+After deploying the new system generation, log out and back in to replace the
+old session's audio processes.  In a Phosh terminal, inspect the graph with:
+
+#+begin_src sh
+wpctl status
+pw-cli info 0
+#+end_src
+
+Supervisor diagnostics are in =$XDG_RUNTIME_DIR/phosh-audio/shepherd.log=.
+
+This establishes desktop audio infrastructure.  PinePhone earpiece, speaker,
+microphone, headset and modem voice-call routing still require on-device
+validation; installing PipeWire alone does not establish working voice calls.
+
 * External sources and attribution
 
 All kernel, firmware, bootloader, daemon and UI sources are external fixed-hash
@@ -196,7 +230,8 @@ or externally fetched patches.
 #+begin_src sh
 make check
 make check-image-pinephone check-pinephone-kernel check-pinephone-bootstrap check-pinephone-packages
-make check-phosh                 # Native headless shell startup smoke test
+make check-phosh                 # Native headless shell and audio session checks
+make check-phosh-audio           # Audio startup, ALSA playback and logout alone
 # Requires the channel installed in Guix's channel profile:
 make check-discovery-pinephone
 #+end_src
@@ -204,7 +239,10 @@ make check-discovery-pinephone
 Structural tests exercise service composition, desktop exclusion, persistent
 partition layout, source origins and generation-specific Extlinux output.  The
 kernel check compiles the actual 1.2 DTB and radio, modem, keyboard, charger and
-SD objects.  Successful package builds and image lowering do not demonstrate
+SD objects.  The audio check exercises the actual session launcher/supervisor,
+WirePlumber connectivity, the PulseAudio protocol, ALSA playback through a
+virtual sink and audio-server shutdown after session logout.
+Successful package builds and image lowering do not demonstrate
 physical boot.  Validate cold boot, SD/eMMC access, Wi-Fi association/DHCP,
 LTE data, shutdown and suspend/resume, keyboard Fn mappings/charging, and optional
 Phosh rendering on the phone before relying on it as a cluster node.

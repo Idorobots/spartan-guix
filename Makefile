@@ -10,7 +10,7 @@ TESTS := $(sort $(wildcard tests/*.scm))
 .PHONY: check-epiphany-sdk
 .PHONY: check-image-ebaz4205 check-discovery-ebaz4205 check-ebaz4205-assets check-ebaz4205-kernel
 .PHONY: check-image-pinephone check-discovery-pinephone check-pinephone-kernel check-pinephone-packages check-pinephone-bootstrap
-.PHONY: check-phosh
+.PHONY: check-phosh check-phosh-audio
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
 # installed channel profile, e.g. make check GUIX_LOAD_FLAGS='-L ../nonguix'.
@@ -104,8 +104,11 @@ check-pinephone-packages:
 		-e '(@ (spartan packages pinephone) pinephone-modem-firmware)' \
 		-e '(@ (spartan packages phosh) phosh)'
 
-check-phosh:
+check-phosh: check-phosh-audio
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/phosh-check.scm
+
+check-phosh-audio:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/phosh-audio-check.scm
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:

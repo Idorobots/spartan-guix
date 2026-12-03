@@ -5,6 +5,7 @@
              (gnu services desktop)
              (gnu services networking)
              (gnu services shepherd)
+             (gnu services sound)
              (gnu system image)
              (gnu system images pinephone)
              (gnu system keyboard)
@@ -67,7 +68,8 @@
                 (not (any (lambda (p)
                             (and (package? p)
                                  (member (package-name p)
-                                         '("phosh" "phoc" "pinephone-modem-firmware"))))
+                                         '("phosh" "phoc" "pipewire" "wireplumber"
+                                           "pinephone-modem-firmware"))))
                           (profile os))))) systems))
 
 (test-equal "keyboard XKB model is converted for the console" "ppkb"
@@ -89,6 +91,34 @@
          (string=? "polkit-next"
                    (package-name ((@@ (gnu services dbus) polkit-configuration-polkit)
                                   (service-value s)))))))
+
+(test-assert "Phosh provides PipeWire and WirePlumber without a PulseAudio service"
+  (and (zero? (count-kind desktop pulseaudio-service-type))
+       (= 1 (count-kind desktop alsa-service-type))
+       (= 1 (count-kind desktop rtkit-service-type))
+       (every (lambda (name)
+                (any (lambda (p) (and (package? p) (string=? name (package-name p))))
+                     (profile desktop)))
+              '("pipewire" "wireplumber"))
+       (not (any (lambda (p) (and (package? p) (string=? "pulseaudio" (package-name p))))
+                 (profile desktop)))))
+
+(test-assert "Phosh migrates an existing PulseAudio service and preserves ALSA options"
+  (let* ((old (operating-system
+                (inherit pinephone-barebones-os)
+                (services
+                 (cons* (service pulseaudio-service-type)
+                        (service alsa-service-type
+                                 (alsa-configuration (options '("# host ALSA option"))))
+                        (operating-system-user-services pinephone-barebones-os)))))
+         (migrated (with-phosh old))
+         (alsa (service-value (fold-services (operating-system-services migrated)
+                                            #:target-type alsa-service-type))))
+    (and (service? (fold-services (operating-system-services migrated)))
+         (zero? (count-kind migrated pulseaudio-service-type))
+         (member "# host ALSA option" (alsa-configuration-options alsa))
+         (not (alsa-configuration-default-pcm alsa))
+         (not (alsa-configuration-default-ctl alsa)))))
 
 (test-assert "shared mobile-broadband and UI sources are external origins"
   (every (lambda (p) (origin? (package-source p)))
