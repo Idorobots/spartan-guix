@@ -10,7 +10,7 @@ U-Boot discovers the installed memory.  The PinePhone Pro is different hardware.
 | Module | Entry points |
 |--------+--------------|
 | =(gnu system images pinephone)= | =pinephone-barebones-os=, =pinephone-image-type=, =pinephone-barebones-raw-image= |
-| =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware= |
+| =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware=, =pinephone-modem-efs-recovery= |
 | =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= |
 | =(spartan packages phosh)= | =phosh=, =phoc=, =phosh-session-manager=, =gmobile-next=, =feedbackd-next=, =polkit-next= |
 | =(spartan packages phone-apps)= | =chatty-mobile=, =calls-mobile=, =gnome-contacts= |
@@ -136,6 +136,59 @@ device attached.  Read the upstream [[https://github.com/the-modem-distro/pineph
 including the applicable ADSP version and power requirements.  Hardware firmware
 replacement is independent of Guix system-generation rollback.
 
+** Optional EFS recovery
+
+=pinephone-modem-efs-recovery= preserves The Modem Distro's recovery package for
+an EG25-G left offline with no IMEI after an incompatible firmware upgrade or
+downgrade.  The original =efs_recovery.tar.gz= is stored in
+=modules/spartan/files/pinephone/= so installation does not depend on the
+original site or Wayback Machine.  Version =2026.07.20= identifies the preserved
+snapshot.  The recipe checks the archive's SHA-256 and compares the installed
+images byte-for-byte with the unpacked originals.
+
+The package installs =appsboot.mbn= and =sys_rev.bin= in
+=share/pinephone-modem-efs-recovery/= and a provenance record in
+=share/doc/pinephone-modem-efs-recovery/README.org=.  It is absent from both
+barebones and Phosh profiles unless selected explicitly.  Installation does not
+run any recovery commands.
+
+#+begin_src sh
+guix install pinephone-modem-efs-recovery fastboot
+cd "$(guix build pinephone-modem-efs-recovery)/share/pinephone-modem-efs-recovery"
+#+end_src
+
+From an uninstalled channel checkout, build with:
+
+#+begin_src sh
+guix build -L modules -e '(@ (spartan packages pinephone) pinephone-modem-efs-recovery)'
+#+end_src
+
+The [[https://web.archive.org/web/20260720200810/https://themodemdistro.com/efs_recovery][archived upstream guide]] gives the following sequence.  It is also preserved
+as a comment immediately above the package definition.  Enter the modem's
+fastboot mode using its actual AT port (for example, as root,
+=printf 'AT+QFASTBOOT\r' > /dev/ttyUSB2=), or =adb reboot bootloader= if the
+modem's ADB interface is available.  Run fastboot with permission to access the
+modem and only that fastboot device attached.
+
+1. If already running the custom firmware, run =fastboot oem stay= to cancel its
+   boot timeout.
+2. From the installed payload directory, flash and boot the supplied bootloader:
+   #+begin_src sh
+   fastboot flash aboot appsboot.mbn && fastboot reboot && fastboot oem stay
+   #+end_src
+3. Flash the placeholder: =fastboot flash sys_rev sys_rev.bin=.
+4. Restore the device's original IMEI:
+   =fastboot oem fix_imei <original-IMEI>=, substituting the number printed on the
+   modem's RF shield.  Upstream's =12345678901234= is an example, not a number to
+   copy.  The bootloader calculates the CRC and updates EFS.
+5. Resume booting with =fastboot continue=.
+
+This procedure deliberately overwrites =sys_rev= with a broken placeholder before
+rebuilding the EFS information.  It is distinct from ordinary firmware flashing,
+and Guix generation rollback does not undo it.  The standalone archive contains
+no license declaration or source revision; the package records its license as
+unknown.
+
 * Optional Phosh session
 
 The barebones OS contains neither Phosh/Phoc nor their session/desktop stack.
@@ -244,10 +297,11 @@ on the phone; installing a dialer alone does not configure modem audio routing.
 
 * External sources and attribution
 
-All kernel, firmware, bootloader, daemon and UI sources are external fixed-hash
-Guix origins.  This channel vendors no PinePhone upstream source tree, device
-tree, firmware binary or keymap.  Integration changes are expressed by recipes
-or externally fetched patches.
+Kernel, normal firmware, bootloader, daemon and UI sources are external fixed-hash
+Guix origins.  The standalone EFS recovery archive is preserved locally because
+its original site is unavailable; its provenance and checksum are recorded in
+=modules/spartan/files/pinephone/README.org=.  Other integration changes are
+expressed by recipes or externally fetched patches.
 
 - Kernel: [[https://codeberg.org/megi/linux][Ondrej Jirman's Allwinner tree]], tag
   =orange-pi-6.17-20251026-1441= (Linux 6.17.5), using its =pinephone_defconfig=.
@@ -257,6 +311,8 @@ or externally fetched patches.
   and platform factories, selecting PinePhone/A64 configurations.
 - eg25-manager: [[https://gitlab.com/mobian1/eg25-manager][Mobian]], release 0.5.2, GPL-3.0-or-later.
 - Optional modem payload: [[https://github.com/the-modem-distro/pinephone_modem_sdk][The Modem Distro / Biktorgj]], release 0.8.0.
+- Optional EFS recovery: The Modem Distro / Biktorgj's
+  [[https://web.archive.org/web/20260720200824/https://themodemdistro.com/packs/efs_recovery.tar.gz][archived recovery package]], preserved verbatim in this channel.
 - Phosh, Phoc and dependency recipes: adapted from [[https://github.com/shegeley/x-files/tree/b0817cbd3cba5b5ed4e1bb75e3d448f8e364453c][shegeley/x-files]],
   =src/x-files/packages/phosh.scm= and =src/x-files/services/phosh.scm=,
   GPLv3.  Derived Scheme modules carry =GPL-3.0-only= notices.  Changes include
@@ -272,6 +328,7 @@ make check-image-pinephone check-pinephone-kernel check-pinephone-bootstrap chec
 make check-phosh                 # Native headless shell and audio session checks
 make check-phosh-audio           # Audio startup, ALSA playback and logout alone
 make check-phone-apps            # Build the three optional applications
+make check-pinephone-efs-recovery # Verify the local archive and installed images
 # Requires the channel installed in Guix's channel profile:
 make check-discovery-pinephone
 #+end_src

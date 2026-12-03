@@ -1,0 +1,31 @@
+#+title: Archived PinePhone modem EFS recovery payload
+
+* Provenance
+
+=efs_recovery.tar.gz= is an unmodified download of The Modem Distro's EG25-G
+EFS recovery package, published by Biktorgj / The Modem Distro.
+
+- Original archive: https://themodemdistro.com/packs/efs_recovery.tar.gz
+- Preserved download: https://web.archive.org/web/20260720200824id_/https://themodemdistro.com/packs/efs_recovery.tar.gz
+- Archived guide: https://web.archive.org/web/20260720200810/https://themodemdistro.com/efs_recovery
+- Guide text in the archived site's JavaScript: https://web.archive.org/web/20240501210449id_/https://themodemdistro.com/js/app.f3673af4.js
+- Archive size: 211715 bytes.
+- Archive SHA-256: =223b6158bbf55ad803f6080b4e84958945b8e0f65fea5db2693b6b9f7973ea60=.
+
+The package version =2026.07.20= identifies the archive snapshot, not an upstream
+release number.  The archive contains only =EFS_Rec/appsboot.mbn= (275000 bytes)
+and =EFS_Rec/sys_rev.bin= (5242880 bytes), with no README, license declaration or
+source revision.  Their license is recorded as unknown rather than inferred
+from a different firmware release.
+
+* Purpose and instructions
+
+The archived guide addresses a modem left offline with no IMEI after an
+incompatible firmware upgrade or downgrade.  It describes replacing =sys_rev=
+with an intentionally broken placeholder, then using the supplied bootloader
+to write the device's original IMEI, calculate its CRC and restore the EFS area.
+
+The recovery sequence is preserved as a comment immediately above
+=pinephone-modem-efs-recovery= in =spartan/packages/pinephone.scm=, and adapted
+for the installed package in =docs/pinephone.org=.  Installing the package only
+copies these payloads and this provenance record; recovery is performed manually.

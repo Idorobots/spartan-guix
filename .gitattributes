@@ -2,3 +2,4 @@
 modules/spartan/files/ebaz4205/no-crystal/** -text
 modules/spartan/files/ebaz4205/with-crystal/** -text
 modules/spartan/files/ebaz4205/*/fpga.bit binary
+modules/spartan/files/pinephone/efs_recovery.tar.gz binary

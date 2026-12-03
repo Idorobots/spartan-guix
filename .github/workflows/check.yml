@@ -43,6 +43,8 @@ jobs:
         run: make check-parallella-kernel GUIX='guix time-machine -C channels-ci.scm --'
       - name: Check PinePhone device tree, drivers and raw SD bootstrap
         run: make check-pinephone-kernel check-pinephone-bootstrap GUIX='guix time-machine -C channels-ci.scm --'
+      - name: Verify archived PinePhone EFS recovery payloads
+        run: make check-pinephone-efs-recovery GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional Phosh and check headless shell startup
         run: make check-phosh GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional phone applications

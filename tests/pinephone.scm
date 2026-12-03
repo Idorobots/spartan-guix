@@ -69,20 +69,21 @@
                             (and (package? p)
                                  (member (package-name p)
                                          '("phosh" "phoc" "pipewire" "wireplumber"
-                                           "pinephone-modem-firmware"))))
+                                           "pinephone-modem-firmware"
+                                           "pinephone-modem-efs-recovery"))))
                           (profile os))))) systems))
 
 (test-equal "keyboard XKB model is converted for the console" "ppkb"
   (keyboard-layout-model (operating-system-keyboard-layout pinephone-barebones-os)))
 
 (define desktop (with-phosh pinephone-barebones-os))
-(test-assert "phone applications remain opt-in in barebones and Phosh profiles"
+(test-assert "phone applications and EFS recovery remain opt-in in all profiles"
   (every (lambda (os)
            (not (any (lambda (p)
                        (and (package? p)
                             (member (package-name p)
                                     '("chatty" "chatty-mobile" "calls" "calls-mobile"
-                                      "gnome-contacts"))))
+                                      "gnome-contacts" "pinephone-modem-efs-recovery"))))
                      (profile os))))
          (cons desktop systems)))
 

@@ -21,7 +21,7 @@
   #:use-module (spartan packages mobile-broadband)
   #:export (linux-pinephone %pinephone-kernel-options
             crust-pinephone u-boot-pinephone eg25-manager
-            pinephone-modem-firmware))
+            pinephone-modem-firmware pinephone-modem-efs-recovery))
 
 (define %pinephone-kernel-options
   ;; Augment upstream's pinephone_defconfig with Guix initrd support and the
@@ -249,3 +249,81 @@ release and an explicitly invoked flashing command.  Installing it never
 flashes the modem.  Existing Qualcomm TrustZone and ADSP firmware remains on
 the modem; it is not replaced by this package.")
     (license (list license:gpl2 license:gpl3 license:bsd-3))))
+
+(define (pinephone-file name)
+  (local-file
+   (canonicalize-path
+    (or (search-path %load-path (string-append "spartan/files/pinephone/" name))
+        (error "Missing PinePhone channel asset" name)))
+   (basename name)))
+
+;; EFS recovery instructions from The Modem Distro / Biktorgj:
+;; https://web.archive.org/web/20260720200810/https://themodemdistro.com/efs_recovery
+;; The page's text also survives in the archived app.f3673af4.js (see the
+;; bundled README.org).  This addresses an EG25-G left offline with no IMEI
+;; after an incompatible firmware upgrade/downgrade, not ordinary flashing.
+;;
+;; 1. Install this package and fastboot.  Change to its payload directory:
+;;      cd "$(guix build pinephone-modem-efs-recovery)/share/pinephone-modem-efs-recovery"
+;;    This replaces downloading and unpacking upstream's efs_recovery.tar.gz.
+;; 2. Enter the modem's fastboot mode (see docs/pinephone.org).  Run the commands
+;;    with permission to access the modem, with only that fastboot device attached.
+;; 3. If already running the custom firmware, cancel its boot timeout:
+;;      fastboot oem stay
+;; 4. Flash and boot the supplied custom bootloader, then cancel its timeout:
+;;      fastboot flash aboot appsboot.mbn && fastboot reboot && fastboot oem stay
+;; 5. Flash the placeholder sys_rev image:
+;;      fastboot flash sys_rev sys_rev.bin
+;; 6. Restore the ORIGINAL IMEI printed on the modem's RF shield:
+;;      fastboot oem fix_imei <original-IMEI>
+;;    Upstream shows 12345678901234 as an example; substitute the device's own
+;;    number, not that example.  The bootloader handles the CRC/EFS update.
+;; 7. Resume booting:
+;;      fastboot continue
+;;
+;; The placeholder deliberately overwrites sys_rev.  These are manual recovery
+;; commands; package installation and Guix generation rollback do not run them.
+(define pinephone-modem-efs-recovery
+  (package
+    (name "pinephone-modem-efs-recovery")
+    ;; Date of the preserved snapshot, not an upstream release number.
+    (version "2026.07.20")
+    (source (pinephone-file "efs_recovery.tar.gz"))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:strip-binaries? #f
+      #:validate-runpath? #f
+      #:install-plan
+      #~'(("appsboot.mbn" "share/pinephone-modem-efs-recovery/")
+          ("sys_rev.bin" "share/pinephone-modem-efs-recovery/")
+          (#$(pinephone-file "README.org")
+           "share/doc/pinephone-modem-efs-recovery/README.org"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'unpack 'verify-archive
+            (lambda* (#:key source #:allow-other-keys)
+              (call-with-output-file "archive.sha256"
+                (lambda (port)
+                  (format port "223b6158bbf55ad803f6080b4e84958945b8e0f65fea5db2693b6b9f7973ea60  ~a~%"
+                          source)))
+              (invoke "sha256sum" "--check" "archive.sha256")))
+          (add-after 'install 'verify-installed-payloads
+            (lambda _
+              (for-each
+               (lambda (file)
+                 (invoke "cmp" file
+                         (string-append #$output
+                                        "/share/pinephone-modem-efs-recovery/" file)))
+               '("appsboot.mbn" "sys_rev.bin")))))))
+    (home-page "https://themodemdistro.com/efs_recovery")
+    (synopsis "Archived EG25-G modem EFS recovery images")
+    (description
+     "This package preserves The Modem Distro's custom bootloader and placeholder
+sys_rev image for manually recovering an EG25-G modem left offline with no IMEI
+after an incompatible firmware change.  The original archive is bundled with
+the channel, and the installed images are byte-for-byte copies.  Installing this
+optional package does not flash the modem or change its identity; the recovery
+procedure restores the device's original IMEI using fastboot.")
+    ;; The standalone archive has no license or identifiable source revision.
+    (license #f)))
