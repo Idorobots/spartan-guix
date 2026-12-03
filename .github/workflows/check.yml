@@ -45,3 +45,5 @@ jobs:
         run: make check-pinephone-kernel check-pinephone-bootstrap GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional Phosh and check headless shell startup
         run: make check-phosh GUIX='guix time-machine -C channels-ci.scm --'
+      - name: Build optional phone applications
+        run: make check-phone-apps GUIX='guix time-machine -C channels-ci.scm --'

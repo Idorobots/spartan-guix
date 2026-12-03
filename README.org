@@ -31,6 +31,7 @@ services.
 | =(spartan packages phosh)= | =gmobile-next=, =feedbackd-next=, =polkit-next= | Mobile UI compatibility dependencies. |
 | =(spartan packages phosh)= | =phosh-session-manager= | Optional elogind-backed GNOME session protocol used by Phosh. |
 | =(spartan packages phosh)= | =qrcodegen= | Nayuki C QR library for the Wi-Fi hotspot quick setting. |
+| =(spartan packages phone-apps)= | =chatty-mobile=, =calls-mobile=, =gnome-contacts= | Opt-in messaging, dialer and contacts applications for Phosh. |
 | =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= | Shared mobile-broadband stack for headless and graphical systems. |
 
 *** Firmware & Device support

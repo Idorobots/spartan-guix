@@ -76,6 +76,16 @@
   (keyboard-layout-model (operating-system-keyboard-layout pinephone-barebones-os)))
 
 (define desktop (with-phosh pinephone-barebones-os))
+(test-assert "phone applications remain opt-in in barebones and Phosh profiles"
+  (every (lambda (os)
+           (not (any (lambda (p)
+                       (and (package? p)
+                            (member (package-name p)
+                                    '("chatty" "chatty-mobile" "calls" "calls-mobile"
+                                      "gnome-contacts"))))
+                     (profile os))))
+         (cons desktop systems)))
+
 (test-assert "optional Phosh composes a complete service graph without duplicates"
   (and (service? (fold-services (operating-system-services desktop)))
        (= 1 (count-kind desktop network-manager-service-type))

@@ -13,6 +13,7 @@ U-Boot discovers the installed memory.  The PinePhone Pro is different hardware.
 | =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware= |
 | =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= |
 | =(spartan packages phosh)= | =phosh=, =phoc=, =phosh-session-manager=, =gmobile-next=, =feedbackd-next=, =polkit-next= |
+| =(spartan packages phone-apps)= | =chatty-mobile=, =calls-mobile=, =gnome-contacts= |
 | =(spartan services pinephone)= | =eg25-manager-service-type=, =eg25-manager-configuration= |
 | =(spartan services phosh)= | =with-phosh=, =phosh-session= |
 
@@ -203,6 +204,44 @@ This establishes desktop audio infrastructure.  PinePhone earpiece, speaker,
 microphone, headset and modem voice-call routing still require on-device
 validation; installing PipeWire alone does not establish working voice calls.
 
+* Optional phone applications
+
+Each application is independently installable.  Neither the barebones image nor
+=with-phosh= installs them by default.  With the Spartan channel installed:
+
+| Package | Application | Command |
+|---------+-------------+---------|
+| =chatty-mobile= | Chatty, SMS and messaging | =chatty= |
+| =calls-mobile= | GNOME Calls, dialer and incoming-call UI | =gnome-calls= |
+| =gnome-contacts= | GNOME Contacts, address book | =gnome-contacts= |
+
+#+begin_src sh
+guix install chatty-mobile
+guix install calls-mobile
+guix install gnome-contacts
+#+end_src
+
+Select whichever applications are wanted.  The mobile variants inherit Guix's
+fixed-hash sources, patches and build recipes, using the same ModemManager and
+feedback libraries as the Phosh session.  Chatty's SMS plugin uses the shared
+ModemManager too.  Contacts is Guix's unchanged package, re-exported for
+convenience; no duplicate Contacts recipe is maintained.  Executable and desktop
+launcher names remain upstream's names.
+
+For declarative installation, import =(spartan packages phone-apps)= and add the
+desired package values to the host's =operating-system= packages or Guix Home
+packages.  From an uninstalled channel checkout, a package can also be selected
+explicitly:
+
+#+begin_src sh
+guix build -L modules -e '(@ (spartan packages phone-apps) chatty-mobile)'
+#+end_src
+
+These are application packages, not additional modem or audio services.  They
+use the host's existing ModemManager, session D-Bus and PipeWire setup.  Carrier
+configuration, SMS exchange and end-to-end voice-call audio still need validation
+on the phone; installing a dialer alone does not configure modem audio routing.
+
 * External sources and attribution
 
 All kernel, firmware, bootloader, daemon and UI sources are external fixed-hash
@@ -232,6 +271,7 @@ make check
 make check-image-pinephone check-pinephone-kernel check-pinephone-bootstrap check-pinephone-packages
 make check-phosh                 # Native headless shell and audio session checks
 make check-phosh-audio           # Audio startup, ALSA playback and logout alone
+make check-phone-apps            # Build the three optional applications
 # Requires the channel installed in Guix's channel profile:
 make check-discovery-pinephone
 #+end_src
