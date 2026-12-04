@@ -68,7 +68,39 @@
     (let* ((policy (make-build-policy #:system "armhf-linux"))
            (bag (package->bag (build-policy-package policy guile-3.0)
                              "armhf-linux" #f #:graft? #f)))
-      (and (string=? "armhf-linux" (bag-system bag)) (not (bag-target bag)))))
+       (and (string=? "armhf-linux" (bag-system bag)) (not (bag-target bag)))))
+
+  (test-assert "OS roots are registered lazily and share a native-output batch"
+    (let* ((binding (module-variable (resolve-module '(spartan packages mixed))
+                                     'make-native-output-checker))
+           (make-checker (variable-ref binding))
+           (queries '()))
+      ;; Inject metadata responses at the factory boundary, exercising the real
+      ;; policy checker instead of its usual per-package hit/miss test override.
+      (dynamic-wind
+        (lambda ()
+          (variable-set!
+           binding
+           (lambda (transform)
+             (make-checker transform #:valid? (const #f)
+                           #:substitutes (lambda (store paths)
+                                           (set! queries (cons paths queries)) paths)))))
+        (lambda ()
+          (parameterize ((available? (@@ (spartan packages mixed) default-native-output-check)))
+            (let* ((a (fixture "queued-policy-a")) (b (fixture "queued-policy-b"))
+                   (policy (make-build-policy #:system "armhf-linux" #:mixed-packages (list a)))
+                   (os (with-build-policy
+                        (operating-system (inherit rpi2-barebones-os)
+                          (kernel a) (firmware '()) (packages (list a b)) (services '()))
+                        policy)))
+              (and (null? queries)
+                   (every (lambda (original selected)
+                            (string=? (derivation-file-name (drv original "armhf-linux"))
+                                      (derivation-file-name (drv selected "armhf-linux"))))
+                          (list a b) (operating-system-packages os))
+                   (= 1 (length queries))
+                   (= 2 (length (car queries)))))))
+        (lambda () (variable-set! binding make-checker)))))
 
   (for-each
    (lambda (hit?)

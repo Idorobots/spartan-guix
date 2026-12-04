@@ -19,14 +19,16 @@
             map-compilation-package
             make-compilation-package-mapper
             make-native-first-package-mapper
+            make-native-output-checker
             native-outputs-available?
-             native-package-outputs-available?))
+            native-package-outputs-available?))
 
 (define make-mixed-compilation-rewriter
   (memoize
    (lambda* (#:key (replacements '()) (system %system)
                   (runtime-system "aarch64-linux")
                   (package-transform (lambda (p system) p))
+                  (native-output-check check-native-outputs)
                   (consumers '()))
      "Return a runtime dependency rewriter with explicit mixed CONSUMERS.
 Route declared runtime inputs, propagated libraries and replacements before
@@ -56,7 +58,8 @@ No packages or platform fixes are selected by default."
            (let ((selected (rewrite-package p)))
              (if (memq p consumers)
                  (package-with-compilation-system selected #:system system
-                                                  #:package-transform package-transform)
+                                                  #:package-transform package-transform
+                                                  #:native-output-check native-output-check)
                  selected))))
 
        (define (rewrite-package p)
@@ -91,6 +94,19 @@ No packages or platform fixes are selected by default."
 (define %compilation-packages (make-weak-key-hash-table))
 (define %compilation-fallbacks (make-weak-key-hash-table))
 (define %compilation-transforms (make-weak-key-hash-table))
+(define %compilation-output-checks (make-weak-key-hash-table))
+(define %native-output-preparers (make-weak-key-hash-table))
+(define %native-first-originals (make-weak-key-hash-table))
+
+(define (input-packages inputs)
+  (filter-map (match-lambda
+               ((_ (? package? p) _ ...) p)
+               (_ #f))
+              inputs))
+
+(define (prepare-native-outputs check packages system)
+  (let ((prepare (hashq-ref %native-output-preparers check)))
+    (when prepare (prepare packages system))))
 
 ;; A fallback bag can reference packages only through its builder gexps (for
 ;; example Linux-PAM's configure flags capture an upstream DocBook file-append).
@@ -182,6 +198,8 @@ No packages or platform fixes are selected by default."
        (map-compilation-package transform base) #:system system
        #:package-transform (or (hashq-ref %compilation-transforms package)
                                (lambda (p system) p))
+       #:native-output-check (or (hashq-ref %compilation-output-checks package)
+                                check-native-outputs)
       #:fallback (or (hashq-ref %compilation-fallbacks package) identity)))
     (#f (transform package))))
 
@@ -233,8 +251,8 @@ platform.  This keeps recipe fixes inside the lowerer's captured recipe."
   rewrite)
 
 (define* (make-native-first-package-mapper transform
-                                          #:key (select-package
-                                                 (lambda (p system target) p)))
+                                          #:key (native-output-check check-native-outputs)
+                                          (select-package (lambda (p system target) p)))
   "Return two procedures: a lazy native-first mapper and its ownership predicate.
 TRANSFORM takes a recipe and its output system and forms the eligible native
 candidate or cross recipe.  It must be idempotent.  An exact native hit
@@ -288,6 +306,19 @@ it runs only after the original native-output check misses."
     (let ((bs (package-build-system fixed)))
       (define (lower . args)
         (let ((lowered (apply (build-system-lower bs) args)))
+          ;; Only a fallback reaches this point.  Queue siblings before their
+          ;; lazy wrappers are lowered, keeping build and output contexts apart.
+          (prepare-native-outputs
+           native-output-check (input-packages (bag-build-inputs lowered))
+           (bag-system lowered))
+          (prepare-native-outputs
+           native-output-check
+           (filter (lambda (p)
+                     (or (not (bag-target lowered))
+                         (hashq-ref %compilation-packages p)))
+                   (input-packages (append (bag-host-inputs lowered)
+                                           (bag-target-inputs lowered))))
+           (gnu-triplet->nix-system (or (bag-target lowered) (bag-system lowered))))
           (bag
             (inherit lowered)
             (build-inputs (map input (bag-build-inputs lowered)))
@@ -317,7 +348,7 @@ it runs only after the original native-output check misses."
                                                  (gnu-triplet->nix-system
                                                   (or target system)))))
                       (if (and (not target)
-                               (native-package-outputs-available? candidate system))
+                               (native-output-check candidate candidate system))
                           candidate
                           (let ((selected (select-package base system target)))
                             (if (eq? base selected)
@@ -332,6 +363,7 @@ it runs only after the original native-output check misses."
                     (package-with-compilation-system (car adapter)
                                                      #:system (cdr adapter)
                                                      #:package-transform transform
+                                                     #:native-output-check native-output-check
                                                     #:fallback rewrite)
                    (package
                      (inherit base)
@@ -350,6 +382,7 @@ it runs only after the original native-output check misses."
                       (package-replacement
                        (choose (%current-system) (%current-target-system)))))))
              (hashq-set! owned selected #t)
+             (hashq-set! %native-first-originals selected base)
              selected)))))
   (values rewrite owns?))
 
@@ -388,12 +421,94 @@ it runs only after the original native-output check misses."
           (derivation-file-name
            (package-derivation store candidate system #:graft? #f))))))
 
+(define (default-native-output-check package candidate system)
+  (with-store store
+    (native-candidate-usable? store package candidate system)))
+
 ;; Private so tests can model hits and misses without relying on cache state.
-(define %native-outputs-available?
-  (make-parameter
-   (lambda (package candidate system)
-     (with-store store
-       (native-candidate-usable? store package candidate system)))))
+(define %native-outputs-available? (make-parameter default-native-output-check))
+
+(define (check-native-outputs package candidate system)
+  ((%native-outputs-available?) package candidate system))
+
+(define* (make-native-output-checker transform
+                                    #:key (valid? valid-path?)
+                                    (substitutes substitutable-paths)
+                                    (batch-size 256))
+  "Return a native-output check and a lazy package-registration procedure.
+Register roots or fallback siblings with their native output SYSTEM.  The first
+missing-output lookup lowers that frontier's native candidates on one connection
+and queries distinct missing paths in batches.  Cache positive and negative
+metadata by exact store path for this checker, never across policy invocations."
+  (define pending (make-hash-table))
+  (define registered (make-hash-table))
+  (define results (make-hash-table))
+  (define unknown (list 'unknown))
+  (define (register packages system)
+    (let* ((system (gnu-triplet->nix-system system))
+           (seen (or (hash-ref registered system)
+                     (let ((seen (make-hash-table)))
+                       (hash-set! registered system seen)
+                       seen))))
+      (for-each
+       (lambda (p)
+         (let ((p (let unwrap ((p p))
+                    (cond ((hashq-ref %native-first-originals p) => unwrap)
+                          ((hashq-ref %compilation-packages p)
+                           => (lambda (entry) (unwrap (car entry))))
+                          (else p)))))
+           (unless (hashq-ref seen p)
+             (hashq-set! seen p #t)
+             (hash-set! pending system (cons p (hash-ref pending system '()))))))
+       packages)))
+  (define (lookup store paths system)
+    (let ((frontier (reverse (hash-ref pending system '()))))
+      ;; Drain first: native candidates with routed libraries can recursively
+      ;; check another candidate while their derivations are being computed.
+      (hash-set! pending system '())
+      (let* ((prefetched
+              (parameterize ((%current-system system) (%current-target-system #f)
+                             (%active-package-mapper #f) (%graft? #f))
+                (append-map
+                 (lambda (p)
+                   (let ((drv (package-derivation store (transform p system)
+                                                  system #:graft? #f)))
+                     (if (substitutable-derivation? drv)
+                         (map (lambda (output) (derivation-output-path (cdr output)))
+                              (derivation-outputs drv))
+                         '())))
+                 frontier)))
+             (missing
+              (filter (lambda (path)
+                        (and (eq? unknown (hash-ref results path unknown))
+                             (not (valid? store path))))
+                      (delete-duplicates (append paths prefetched) string=?))))
+        (let loop ((missing missing))
+          (unless (null? missing)
+            (let* ((size (min batch-size (length missing)))
+                   (batch (take missing size))
+                   (available (substitutes store batch)))
+              ;; A failing query never records a miss for its paths.
+              (for-each (lambda (path)
+                          (hash-set! results path (not (not (member path available)))))
+                        batch)
+              (loop (drop missing size)))))
+        (filter (lambda (path)
+                  (or (valid? store path) (eq? #t (hash-ref results path))))
+                paths))))
+  (define (check package candidate system)
+    (if (eq? (%native-outputs-available?) default-native-output-check)
+        (with-store store
+          (native-candidate-usable?
+           store package candidate system #:valid? valid?
+           #:substitutes (lambda (store paths) (lookup store paths system))))
+        ;; Honor the same override as unbatched adapters and avoid all prefetch
+        ;; work when tests explicitly model native hits or misses.
+        (check-native-outputs package candidate system)))
+  (unless (and (integer? batch-size) (exact? batch-size) (> batch-size 0))
+    (error "native-output batch size must be a positive integer" batch-size))
+  (hashq-set! %native-output-preparers check register)
+  (values check register))
 
 (define* (native-package-outputs-available? package system
                                             #:optional (candidate package))
@@ -412,7 +527,8 @@ native hit."
 (define package-with-compilation-system
   (memoize
    (lambda* (base #:key (system %system) (fallback identity)
-                  (package-transform (lambda (p system) p)))
+                   (package-transform (lambda (p system) p))
+                   (native-output-check check-native-outputs))
      "Prefer BASE's native outputs when local or substitutable, otherwise compile
 on SYSTEM, defaulting to the Guix runner's native platform.  Determine the output
 platform during lowering; same-platform compilation selection needs no query.
@@ -427,9 +543,16 @@ decisions are lazy and memoized.  Preserve output paths without copying."
             (cons* label
                    (package-with-compilation-system
                      dependency #:system fallback-system #:fallback fallback
+                     #:native-output-check native-output-check
                      #:package-transform package-transform)
                    outputs))
            (_ input)))
+
+       (define (route-inputs inputs)
+         (prepare-native-outputs
+          native-output-check (input-packages inputs)
+          (gnu-triplet->nix-system (or (%current-target-system) (%current-system))))
+         (map route-input inputs))
 
        ;; The bag and profiles must use the same propagated library choices.
        ;; In particular, Guile and Readline copy the same library list upstream;
@@ -439,7 +562,7 @@ decisions are lazy and memoized.  Preserve output paths without copying."
            (inherit base)
            (location (package-location base))
            (replacement (package-replacement base))
-            (propagated-inputs (map route-input (package-propagated-inputs base)))))
+            (propagated-inputs (route-inputs (package-propagated-inputs base)))))
 
         (define native-candidate
           (memoize
@@ -449,15 +572,15 @@ decisions are lazy and memoized.  Preserve output paths without copying."
                  (cons fixed
                        (package/inherit fixed
                          (propagated-inputs
-                          (map route-input (package-propagated-inputs fixed))))))))))
+                          (route-inputs (package-propagated-inputs fixed))))))))))
 
        (define selection-for
          (memoize
           (lambda (destination)
             (cond
              ((string=? fallback-system destination) (cons destination #f))
-             (((%native-outputs-available?) (car (native-candidate destination))
-                                           (cdr (native-candidate destination)) destination)
+             ((native-output-check (car (native-candidate destination))
+                                   (cdr (native-candidate destination)) destination)
               (cons destination #t))
              (else (cons fallback-system #f))))))
 
@@ -513,8 +636,10 @@ decisions are lazy and memoized.  Preserve output paths without copying."
                        (lambda (replacement)
                          (package-with-compilation-system
                           replacement #:system fallback-system
+                          #:native-output-check native-output-check
                            #:fallback fallback #:package-transform package-transform))))))))
        (hashq-set! %compilation-packages adapted (cons base fallback-system))
         (hashq-set! %compilation-fallbacks adapted fallback)
         (hashq-set! %compilation-transforms adapted package-transform)
+        (hashq-set! %compilation-output-checks adapted native-output-check)
        adapted))))

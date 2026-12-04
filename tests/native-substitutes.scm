@@ -82,7 +82,153 @@
   (test-error "query failures propagate instead of being recorded as misses"
     #t
     (outputs-available? store base "aarch64-linux" #:valid? (const #f)
-                        #:substitutes (lambda args (error "query failed"))))
+                         #:substitutes (lambda args (error "query failed"))))
+
+  (define* (batch-checks proc #:key (transform (lambda (p system) p))
+                         (valid? (const #f)) (substitutes (lambda (store paths) paths))
+                         (batch-size 256))
+    (call-with-values
+        (lambda ()
+          (make-native-output-checker transform #:valid? valid?
+                                      #:substitutes substitutes #:batch-size batch-size))
+      proc))
+  (define (output-paths p system)
+    (map (lambda (output) (derivation-output-path (cdr output)))
+         (derivation-outputs (package-derivation store p system #:graft? #f))))
+
+  (test-assert "registered roots are lazy and query distinct outputs in one batch"
+    (let ((queries '()) (a (fixture "batch-root-a")) (b (fixture "batch-root-b")))
+      (batch-checks
+       (lambda (check register)
+         (register (list a b a (package (inherit b))) "aarch64-linux")
+         (and (null? queries)
+              (check a a "aarch64-linux")
+              (check b b "aarch64-linux")
+              (= 1 (length queries))
+              (lset= string=? (car queries)
+                     (append (output-paths a "aarch64-linux")
+                             (output-paths b "aarch64-linux")))))
+       #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
+
+  (test-assert "batched partial hits and misses are cached without hiding a missing debug output"
+    (let ((queries 0) (a (fixture "batch-hit")) (b (fixture "batch-miss")))
+      (batch-checks
+       (lambda (check register)
+         (register (list a b) "aarch64-linux")
+         (and (check a a "aarch64-linux")
+              (not (check b b "aarch64-linux"))
+              (not (check (package (inherit b)) b "aarch64-linux"))
+              (= 1 queries)))
+       #:substitutes (lambda (store paths)
+                       (set! queries (+ 1 queries))
+                       (remove (lambda (path) (string-suffix? "-batch-miss-1-debug" path))
+                               paths)))))
+
+  (test-assert "large frontiers use bounded batches and reuse their results"
+    (let ((queries '())
+          (packages (map (lambda (n) (fixture (string-append "batch-sized-" (number->string n))))
+                         (iota 5))))
+      (batch-checks
+       (lambda (check register)
+         (register packages "aarch64-linux")
+         (and (every (lambda (p) (check p p "aarch64-linux")) packages)
+              (equal? '(3 3 3 1) (reverse (map length queries)))))
+       #:batch-size 3
+       #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
+
+  (test-assert "batched lookup omits local and substitution-disabled outputs"
+    (let* ((a (fixture "batch-local"))
+           (b (package (inherit hello) (name "batch-no-substitutes")
+                (arguments (list #:substitutable? #f))))
+           (local (car (output-paths a "aarch64-linux")))
+           (queries '()))
+      (batch-checks
+       (lambda (check register)
+         (register (list a b) "aarch64-linux")
+         (and (check a a "aarch64-linux")
+              (not (check b b "aarch64-linux"))
+              (= 1 (length queries))
+              (equal? (car queries)
+                      (remove (lambda (path) (string=? local path))
+                              (output-paths a "aarch64-linux")))))
+       #:valid? (lambda (store path) (string=? path local))
+       #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
+
+  (test-assert "a failed batch propagates and can be retried without cached false misses"
+    (let ((queries 0) (p (fixture "batch-retry")))
+      (batch-checks
+       (lambda (check register)
+         (register (list p) "aarch64-linux")
+         (and (catch 'batch-query-failed
+                (lambda () (check p p "aarch64-linux") #f)
+                (lambda args #t))
+              (check p p "aarch64-linux")
+              (= 2 queries)))
+       #:substitutes (lambda (store paths)
+                       (set! queries (+ 1 queries))
+                       (if (= 1 queries) (throw 'batch-query-failed) paths)))))
+
+  (test-assert "native frontiers are separated by output architecture"
+    (let ((queries '()) (a (fixture "batch-armhf")) (b (fixture "batch-aarch64")))
+      (batch-checks
+       (lambda (check register)
+         (register (list a) "arm-linux-gnueabihf")
+         (register (list b) "aarch64-linux")
+         (and (check a a "armhf-linux")
+              (= 1 (length queries))
+              (lset= string=? (car queries) (output-paths a "armhf-linux"))
+              (check b b "aarch64-linux")
+              (= 2 (length queries))
+              (lset= string=? (car queries) (output-paths b "aarch64-linux"))))
+       #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
+
+  (test-assert "batched candidates use transformed native output paths"
+    (let* ((p (fixture "batch-transform"))
+           (fixed (package (inherit p) (version "2")))
+           (queries '()))
+      (batch-checks
+       (lambda (check register)
+         (register (list p) "aarch64-linux")
+         (and (check fixed fixed "aarch64-linux")
+              (= 1 (length queries))
+              (lset= string=? (car queries) (output-paths fixed "aarch64-linux"))))
+       #:transform (lambda (p system) (package (inherit p) (version "2")))
+       #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
+
+  (test-assert "batching a native hit never transforms its fallback-only dependencies"
+    (let* ((child (fixture "batch-native-child"))
+           (p (package (inherit (fixture "batch-native-parent")) (inputs (list child)))))
+      (batch-checks
+       (lambda (check register)
+         (register (list p) "aarch64-linux")
+         (let ((selected (package-with-compilation-system
+                          p #:system "x86_64-linux" #:native-output-check check
+                          #:fallback (lambda (p) (error "unexpected fallback")))))
+           (string=? (derivation-file-name (drv p))
+                     (derivation-file-name (drv selected)))))
+       #:transform (lambda (p system)
+                     (when (eq? p child) (error "unexpected dependency transform")) p))))
+
+  (test-assert "a fallback queues sibling native checks together"
+    (let* ((a (fixture "batch-sibling-a")) (b (fixture "batch-sibling-b"))
+           (p (package (inherit (fixture "batch-fallback-parent")) (inputs (list a b))))
+           (queries '()))
+      (batch-checks
+       (lambda (check register)
+         (call-with-values
+             (lambda () (make-native-first-package-mapper
+                         (lambda (p system) p) #:native-output-check check))
+           (lambda (rewrite owns?)
+             (drv (rewrite p))
+             (any (lambda (batch)
+                    (every (lambda (path) (member path batch))
+                           (append (output-paths a "aarch64-linux")
+                                   (output-paths b "aarch64-linux"))))
+                  queries))))
+       #:substitutes (lambda (store paths)
+                       (set! queries (cons paths queries))
+                       (remove (lambda (path) (string-contains path "-batch-fallback-parent-"))
+                               paths)))))
 
   (test-assert "selection is lazy, memoized and native on a hit, with exact original outputs"
     (let ((queries 0) (p (fixture "native-substitute-hit")))

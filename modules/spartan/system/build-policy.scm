@@ -32,7 +32,8 @@
   (build-system build-policy-build-system)
   (runtime build-policy-runtime)
   (build build-policy-build)
-  (owns? build-policy-owns?))
+  (owns? build-policy-owns?)
+  (prepare build-policy-prepare))
 
 ;; Keep the original recipes so extending/replacing an inherited OS policy does
 ;; not stack adapters or keep the old board's Guile transformation.
@@ -48,36 +49,40 @@ PACKAGE-TRANSFORM takes a package and output system and must be idempotent.
 The same function forms native candidates and selected cross recipes, including
 Guile SDK and hardware corrections.  Image tools use it in their own build-system
 context; platform transforms must respect the package's effective output system."
-  (let* ((system (gnu-triplet->nix-system system))
-         (build-system (gnu-triplet->nix-system build-system))
-         (runtime
-          (make-mixed-compilation-rewriter
-           #:runtime-system system #:system build-system
-           #:package-transform package-transform
-           #:consumers mixed-packages)))
-    (call-with-values
-        (lambda ()
-          (make-native-first-package-mapper
-           package-transform
-           #:select-package
-           (lambda (p destination target)
-             ;; Dependencies reached only through native/implicit build inputs
-             ;; have not necessarily passed through the runtime rewriter yet.
-             ;; Match the original object before rewriting, just as at roots.
-             ;; Cross requests already have a compilation adapter's recipe.
-             (if (and (not target) (not (string=? system build-system))
-                      (string=? destination system) (memq p mixed-packages))
-                 (runtime p)
-                 p))))
-      (lambda (rewrite owns?)
-        (define (remember base selected)
-          (hashq-set! %original-packages selected base)
-          selected)
-        (%make-build-policy
-         system build-system
-         (memoize (lambda (p) (remember p (rewrite (runtime p)))))
-         (memoize (lambda (p) (remember p (rewrite p))))
-         owns?)))))
+  (call-with-values
+      (lambda () (make-native-output-checker package-transform))
+    (lambda (native-output-check prepare)
+      (let* ((system (gnu-triplet->nix-system system))
+             (build-system (gnu-triplet->nix-system build-system))
+             (runtime
+              (make-mixed-compilation-rewriter
+               #:runtime-system system #:system build-system
+               #:package-transform package-transform
+               #:native-output-check native-output-check
+               #:consumers mixed-packages)))
+        (call-with-values
+            (lambda ()
+              (make-native-first-package-mapper
+               package-transform
+               #:native-output-check native-output-check
+               #:select-package
+               (lambda (p destination target)
+                 ;; Native/implicit build inputs may not have passed through
+                 ;; the runtime rewriter.  Match original objects as at roots.
+                 ;; Cross requests already have an adapter's recipe.
+                 (if (and (not target) (not (string=? system build-system))
+                          (string=? destination system) (memq p mixed-packages))
+                     (runtime p)
+                     p))))
+          (lambda (rewrite owns?)
+            (define (remember base selected)
+              (hashq-set! %original-packages selected base)
+              selected)
+            (%make-build-policy
+             system build-system
+             (memoize (lambda (p) (remember p (rewrite (runtime p)))))
+             (memoize (lambda (p) (remember p (rewrite p))))
+             owns? prepare)))))))
 
 (define* (build-policy-package policy package #:key (role 'runtime))
   "Select PACKAGE under POLICY.  ROLE is runtime or build (image tooling)."
@@ -99,7 +104,10 @@ context; platform transforms must respect the package's effective output system.
 (define (with-build-policy os policy)
   "Attach POLICY and route OS packages, firmware, kernel and service packages.
 Reapplying a policy replaces the old policy rather than composing board fixes."
-  (define (rewrite p) (build-policy-package policy p))
+  (define (rewrite p)
+    (let ((selected (build-policy-package policy p)))
+      ((build-policy-prepare policy) (list selected) (build-policy-system policy))
+      selected))
   ;; TODO: Replace service-specific cases with policy-aware output boundaries:
   ;; select profile packages before manifest construction so propagated inputs
   ;; and search paths agree, and route script/configuration package references
@@ -160,6 +168,12 @@ Reapplying a policy replaces the old policy rather than composing board fixes."
                  (spartan-sensor-mesh-configuration (inherit config)
                    (nut (and=> (spartan-sensor-mesh-configuration-nut config) rewrite)))))
        (else s))))
+  ;; Registration is metadata-only: actual native derivations and substitute
+  ;; queries remain lazy until a package needs an availability decision.
+  (for-each rewrite
+            (append (list (operating-system-kernel os))
+                    (operating-system-firmware os)
+                    (operating-system-packages os)))
   (operating-system
     (inherit os)
     (kernel (rewrite (operating-system-kernel os)))
