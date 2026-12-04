@@ -193,6 +193,33 @@
                    (member (derivation-file-name upstream)
                            (map derivation-input-path (derivation-inputs drv)))))))))))
 
+;; Like the pinned SCons lowerer, decline cross-compilation with #f instead
+;; of returning a bag.  Neither dependency mapper may dereference that result.
+(let* ((native-only
+        (package (inherit (fixture "native-only-lowering"))
+          (build-system
+           (build-system
+             (inherit trivial-build-system)
+             (lower
+              (lambda* (name #:key target #:allow-other-keys #:rest args)
+                (and (not target)
+                     (apply (build-system-lower trivial-build-system) name args))))))))
+       (native-first
+        (call-with-values
+            (lambda () (make-native-first-package-mapper (lambda (p system) p)))
+          (lambda (rewrite owns?) rewrite))))
+  (for-each
+   (lambda (rewrite label)
+     (parameterize ((available? (const #f)))
+       (let ((selected (rewrite native-only)))
+         (test-assert (string-append label ": a native-only lowerer still works natively")
+           (bag? (package->bag selected "armhf-linux" #f #:graft? #f)))
+         (test-error (string-append label ": a declined cross lowering reports the Guix package error")
+           package-cross-build-system-error?
+           (package->bag selected "x86_64-linux" "arm-linux-gnueabihf" #:graft? #f)))))
+   (list (make-compilation-package-mapper identity) native-first)
+   '("compilation mapper" "native-first mapper")))
+
 (define runner (test-runner-current))
 (test-end "native-first-gexps")
 (exit (if (zero? (test-runner-fail-count runner)) 0 1))

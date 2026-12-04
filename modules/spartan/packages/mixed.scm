@@ -224,12 +224,15 @@ platform.  This keeps recipe fixes inside the lowerer's captured recipe."
       (inherit system)
       (lower
        (lambda args
-         (let ((lowered (apply lower args)))
-           (bag
-             (inherit lowered)
-             (build-inputs (map rewrite-input (bag-build-inputs lowered)))
-             (host-inputs (map rewrite-input (bag-host-inputs lowered)))
-             (target-inputs (map rewrite-input (bag-target-inputs lowered)))))))))
+         ;; A lowerer may decline a system/target by returning #f.  Preserve
+         ;; that result so package->bag reports the proper package error.
+         (and=> (apply lower args)
+                (lambda (lowered)
+                  (bag
+                    (inherit lowered)
+                    (build-inputs (map rewrite-input (bag-build-inputs lowered)))
+                    (host-inputs (map rewrite-input (bag-host-inputs lowered)))
+                    (target-inputs (map rewrite-input (bag-target-inputs lowered))))))))))
 
   ;; Let Guix handle explicit inputs, replacements and memoization.  Its deep
   ;; mapper would also clone adapted packages *after* our transformation, losing
@@ -305,26 +308,29 @@ it runs only after the original native-output check misses."
   (define (map-inputs fixed)
     (let ((bs (package-build-system fixed)))
       (define (lower . args)
-        (let ((lowered (apply (build-system-lower bs) args)))
-          ;; Only a fallback reaches this point.  Queue siblings before their
-          ;; lazy wrappers are lowered, keeping build and output contexts apart.
-          (prepare-native-outputs
-           native-output-check (input-packages (bag-build-inputs lowered))
-           (bag-system lowered))
-          (prepare-native-outputs
-           native-output-check
-           (filter (lambda (p)
-                     (or (not (bag-target lowered))
-                         (hashq-ref %compilation-packages p)))
-                   (input-packages (append (bag-host-inputs lowered)
-                                           (bag-target-inputs lowered))))
-           (gnu-triplet->nix-system (or (bag-target lowered) (bag-system lowered))))
-          (bag
-            (inherit lowered)
-            (build-inputs (map input (bag-build-inputs lowered)))
-            (host-inputs (map input (bag-host-inputs lowered)))
-            (target-inputs (map input (bag-target-inputs lowered)))
-            (arguments (argument (bag-arguments lowered))))))
+        (and=> (apply (build-system-lower bs) args)
+               (lambda (lowered)
+                 ;; In particular, SCons declines cross targets with #f.  Do not
+                 ;; inspect bag fields or queue siblings unless lowering succeeds.
+                 ;; Only a fallback reaches this point.  Queue siblings before
+                 ;; wrapping them, keeping build and output contexts apart.
+                 (prepare-native-outputs
+                  native-output-check (input-packages (bag-build-inputs lowered))
+                  (bag-system lowered))
+                 (prepare-native-outputs
+                  native-output-check
+                  (filter (lambda (p)
+                            (or (not (bag-target lowered))
+                                (hashq-ref %compilation-packages p)))
+                          (input-packages (append (bag-host-inputs lowered)
+                                                  (bag-target-inputs lowered))))
+                  (gnu-triplet->nix-system (or (bag-target lowered) (bag-system lowered))))
+                 (bag
+                   (inherit lowered)
+                   (build-inputs (map input (bag-build-inputs lowered)))
+                   (host-inputs (map input (bag-host-inputs lowered)))
+                   (target-inputs (map input (bag-target-inputs lowered)))
+                   (arguments (argument (bag-arguments lowered)))))))
       (package
         (inherit fixed)
         (inputs (map input (package-inputs fixed)))
