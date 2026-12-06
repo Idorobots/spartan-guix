@@ -49,6 +49,13 @@
        (parameterize ((%current-system system) (%current-target-system #f))
          (let* ((os (operating-system-for-image img))
                 (policy (operating-system-build-policy os))
+                (kernel (operating-system-kernel os))
+                (upstream-kernel
+                 (with-store original-store
+                   (package-derivation
+                    original-store
+                    (hashq-ref (@@ (spartan system build-policy) %original-packages) kernel)
+                    system #:graft? #f)))
                 (drv (lower (system-image img) system))
                 (os-drv (lower os system))
                 (profile (service-value
@@ -65,6 +72,8 @@
                               #:system system #:target #f)))
            (test-assert (string-append label ": image contains its target OS derivation")
              (depends-on? drv (derivation-file-name os-drv)))
+           (test-assert (string-append label ": native kernel hit retains its exact upstream graph")
+             (depends-on? drv (derivation-file-name upstream-kernel)))
            (test-assert (string-append label ": original host genimage and QEMU are image inputs")
              (every (lambda (p)
                       (member (derivation-file-name (host-drv p))

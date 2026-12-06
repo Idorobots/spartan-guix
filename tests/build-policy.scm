@@ -71,6 +71,58 @@
         (and (string=? "armhf-linux" (bag-system bag)) (not (bag-target bag)))))
 
   (for-each
+   (lambda (compatible?)
+     (test-assert
+         (if compatible? "native candidate comparison ignores an enclosing OS policy"
+                         "native output lookup ignores an enclosing OS policy")
+       (let* ((tool (fixture "native-query-tool"))
+              (base (package (inherit (fixture "native-query-consumer"))
+                      (arguments (list #:builder
+                                       #~(begin #$(file-append tool "/tool")
+                                                (mkdir #$output))))))
+              (paths (map (lambda (entry) (derivation-output-path (cdr entry)))
+                          (derivation-outputs (drv base "aarch64-linux"))))
+              (policy
+               (make-build-policy
+                #:system "aarch64-linux"
+                #:forced-package-transform
+                (lambda (p system)
+                  (if (eq? p tool) (package (inherit p) (version "forced")) p)))))
+         ;; A builder-only dependency models the kernel's native build tools.
+         ;; Only the canonical parent's outputs are available.  The surrounding
+         ;; policy would change its hash by forcing TOOL during the lookup.
+         (parameterize ((%active-build-policy policy) (available? (const #t)))
+           (with-store query-store
+             (let ((valid? (lambda (store path) (member path paths)))
+                   (substitutes (lambda (store paths) '())))
+               (if compatible?
+                   ((@@ (spartan packages mixed) native-candidate-usable?)
+                    query-store base base "aarch64-linux"
+                    #:valid? valid? #:substitutes substitutes)
+                   (native-outputs-available? query-store base "aarch64-linux"
+                                              #:valid? valid? #:substitutes substitutes))))))))
+   '(#f #t))
+
+  (test-assert "direct native-hit derivation lowering preserves its builder dependencies"
+    (let* ((tool (fixture "direct-native-tool"))
+           (base (package (inherit (fixture "direct-native-consumer"))
+                   (arguments (list #:builder #~(begin #$tool (mkdir #$output))))))
+           (upstream (drv base "aarch64-linux"))
+           (policy
+            (make-build-policy
+             #:system "aarch64-linux" #:mixed-packages (list base)
+             #:forced-package-transform
+             (lambda (p system)
+               (if (eq? p tool) (package (inherit p) (version "forced")) p)))))
+      (parameterize ((%active-build-policy policy)
+                     (available? (lambda (p candidate system) (eq? p base))))
+        (with-store selected-store
+          (string=? (derivation-file-name upstream)
+                    (derivation-file-name
+                     (package-derivation selected-store (build-policy-package policy base)
+                                         "aarch64-linux" #:graft? #f)))))))
+
+  (for-each
    (lambda (hit?)
      (test-assert
          (string-append "forced transforms preserve distinct same-name bootstrap recipes on a "

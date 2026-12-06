@@ -5,7 +5,35 @@
   #:use-module (gnu system image)
   #:use-module (guix gexp)
   #:use-module (guix utils)
-  #:use-module (spartan system build-policy))
+  #:use-module (spartan system build-policy)
+  #:use-module (srfi srfi-9))
+
+;; Image wrappers introduce policy scopes outside the OS compiler, notably for
+;; bootcfg and assembly tools.  Namespace their lowering cache as well as their
+;; parameters, so a routed default Guile cannot contaminate a native recipe hit.
+(define-record-type <image-policy-input>
+  (image-policy-input thunk policy system role) image-policy-input?
+  (thunk image-policy-input-thunk)
+  (policy image-policy-input-policy)
+  (system image-policy-input-system)
+  (role image-policy-input-role))
+
+(define-syntax-rule (with-image-policy policy system role body ...)
+  (image-policy-input (lambda () body ...) policy system role))
+
+(define-gexp-compiler image-policy-input-compiler <image-policy-input>
+  compiler =>
+  (lambda (input system target)
+    ((@@ (spartan system build-policy) call-with-build-policy)
+     (image-policy-input-policy input)
+     (lambda ()
+       ((@@ (spartan packages mixed) with-lowering-parameters)
+        (list %current-system %current-target-system %build-role)
+        (list (image-policy-input-system input) #f (image-policy-input-role input))
+        (lambda ()
+          (lower-object ((image-policy-input-thunk input))
+                        (image-policy-input-system input) #:target #f))))))
+  expander => (@@ (guix gexp) default-expander))
 
 ;; Version-pinned bridge for Guix 2bc642182.  system-disk-image has no public
 ;; builder-system argument.  Delegate unchanged for every OS without a policy;
@@ -17,20 +45,13 @@
                                   bootloader register-closures? (inputs '()))
   (let ((policy (operating-system-build-policy (image-operating-system img))))
     (define (runtime object)
-      (with-parameters ((%current-system (build-policy-system policy))
-                       (%current-target-system #f)
-                       (%active-build-policy policy)
-                       (%build-role 'runtime))
-        object))
+      (with-image-policy policy (build-policy-system policy) 'runtime object))
     (if (not policy)
         (original-system-disk-image img #:name name #:bootcfg bootcfg
                                     #:bootloader bootloader
                                     #:register-closures? register-closures?
                                     #:inputs inputs)
-        (with-parameters ((%current-system (build-policy-build-system policy))
-                          (%current-target-system #f)
-                          (%active-build-policy policy)
-                          (%build-role 'build))
+        (with-image-policy policy (build-policy-build-system policy) 'build
           ;; Only the disk-image builder sees these file-like wrappers.  Its OS
           ;; and bootcfg references (including references-graphs) must not become
           ;; host-native or globally cross-compiled when assembly moves hosts.
@@ -51,10 +72,7 @@
 (define (policy-system-image img)
   (let ((policy (operating-system-build-policy (image-operating-system img))))
     (if (and policy (memq (image-format img) '(disk-image compressed-qcow2)))
-        (with-parameters ((%current-system (build-policy-system policy))
-                          (%current-target-system #f)
-                          (%active-build-policy policy)
-                          (%build-role 'runtime))
+        (with-image-policy policy (build-policy-system policy) 'runtime
           ;; The upstream entry point calls its private disk-image procedure
           ;; directly in compiled code, so intercept the public entry point.
           (let* ((os (operating-system-for-image img))

@@ -14,6 +14,7 @@
   #:use-module (guix monads)
   #:use-module (guix packages)
   #:use-module (guix records)
+  #:use-module (guix store)
   #:use-module (guix utils)
   #:use-module (spartan packages mixed)
   #:use-module (spartan services klipper)
@@ -238,6 +239,22 @@ Reapplying a policy replaces the old policy rather than composing board fixes."
 (define %os-compiler
   ((@@ (guix gexp) gexp-compiler-lower)
    (@@ (gnu system) operating-system-compiler)))
+
+;; Direct derivation requests bypass the gexp compiler, including native-output
+;; queries.  Lower each selected recipe in its own cache and routing context;
+;; only explicit fallback scopes may introduce more dependency transformations.
+(define (without-package-routing lower)
+  (lambda args
+    ((@@ (spartan packages mixed) with-package-mapper) #f
+     (lambda ()
+       (with-lowering-parameters (list %active-build-policy) (list #f)
+         (lambda () (apply lower args)))))))
+(module-set! (resolve-module '(guix packages)) 'package-derivation
+             (store-lower
+              (without-package-routing (@@ (guix packages) package->derivation))))
+(module-set! (resolve-module '(guix packages)) 'package-cross-derivation
+             (store-lower
+              (without-package-routing (@@ (guix packages) package->cross-derivation))))
 
 (define-gexp-compiler policy-package-compiler (struct-vtable guix)
   compiler =>
