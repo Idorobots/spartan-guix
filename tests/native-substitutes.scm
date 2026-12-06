@@ -271,6 +271,25 @@
           (and (eq? base checked)
                (string=? "x86_64-linux" (bag-system (bag-for selected))))))))
 
+  (test-assert "a native hit keeps nested propagated inputs native inside a cross consumer"
+    (let* ((leaf (fixture "cached-native-propagated-leaf"))
+           (library (fixture "cached-native-propagated-library" (list leaf)))
+           (consumer (fixture "missing-cross-propagated-consumer" (list library)))
+           (queries '()))
+      (parameterize ((available? (lambda (p candidate system)
+                                  (set! queries (cons p queries))
+                                  (eq? p library))))
+        (let* ((selected (package-with-compilation-system consumer #:system "x86_64-linux"))
+               (inputs (map derivation-input-path (derivation-inputs (drv selected))))
+               (native-leaf (derivation-file-name (drv leaf)))
+               (cross-leaf (derivation-file-name
+                            (package-cross-derivation store leaf "aarch64-linux-gnu"
+                                                      "x86_64-linux" #:graft? #f))))
+          (and (memq library queries)
+               (not (memq leaf queries))
+               (member native-leaf inputs)
+               (not (member cross-leaf inputs)))))))
+
   (test-assert "native substitutes are rejected when propagated library paths differ"
     (let* ((library (fixture "native-compatibility-library"))
            (base (fixture "native-compatibility-consumer" (list library)))

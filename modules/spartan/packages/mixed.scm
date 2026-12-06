@@ -587,6 +587,28 @@ same-platform request.  Preserve output paths without copying."
        (define exact-for
          (memoize (lambda (destination)
                     (forced-package-transform (or upstream base) destination))))
+       (define native-for
+         (memoize
+          (lambda (destination)
+            (let ((exact (exact-for destination)))
+              (package
+                (inherit exact)
+                (location (package-location exact))
+                (replacement (package-replacement exact))
+                ;; Guix expands propagated inputs in the enclosing consumer's
+                ;; context.  A native hit inside a cross build must retain its
+                ;; original native dependency paths, including nested libraries.
+                ;; Bind them to that native platform without policy transforms
+                ;; or availability queries; their derivations remain unchanged.
+                (propagated-inputs
+                 (parameterize ((%current-system destination)
+                                (%current-target-system #f))
+                   (map (match-lambda
+                          ((label (? package? p) outputs ...)
+                           (cons* label (package-with-compilation-system
+                                         p #:system destination) outputs))
+                          (input input))
+                        (package-propagated-inputs exact)))))))))
        (define candidate-for
          (memoize
           (lambda (destination)
@@ -610,7 +632,7 @@ same-platform request.  Preserve output paths without copying."
 
        (define (recipe-for destination)
          (if (cdr (selection-for destination))
-             (exact-for destination)
+             (native-for destination)
              (fallback (package-transform (candidate-for destination) destination))))
 
         (define* (lower name #:key system target #:allow-other-keys)
