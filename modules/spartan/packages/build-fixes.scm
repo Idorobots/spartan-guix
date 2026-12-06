@@ -8,7 +8,7 @@
   #:use-module (spartan packages guile-snarf)
   #:export (armhf-package-transform
             aarch64-package-transform
-            aarch64-cortex-a53-package-transform))
+            aarch64-cortex-a53-guile-transform))
 
 ;; A recipe can be visited as a native candidate and as a cross recipe.  Keep
 ;; transforms idempotent without duplicating flags, phases, inputs or patches.
@@ -74,13 +74,12 @@
 (define (aarch64-package-transform base system)
   (base-package-transform base system))
 
-(define (aarch64-cortex-a53-package-transform base system)
-  (let ((base (aarch64-package-transform base system)))
-    (if (and (string=? system "aarch64-linux")
-             (string=? (package-name base) "guile"))
-        (transform-once 'cortex-a53
-                        (lambda (p system) (guile-with-cortex-a53-fix p)) base system)
-        base)))
+(define (aarch64-cortex-a53-guile-transform base system)
+  (if (and (string=? system "aarch64-linux")
+           (string=? (package-name base) "guile"))
+      (transform-once 'cortex-a53
+                      (lambda (p system) (guile-with-cortex-a53-fix p)) base system)
+      base))
 
 (define (armhf-package-transform base system)
   (transform-once 'armhf armhf-package-fix (base-package-transform base system) system))

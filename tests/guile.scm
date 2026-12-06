@@ -13,8 +13,8 @@
              (srfi srfi-1)
              (srfi srfi-64))
 
-;; Select the forced-miss decision before constructing the OS records below.
-((@@ (spartan packages mixed) %native-outputs-available?) (const #f))
+;; Substitutes are available, yet the forced Cortex-A53 Guile must still win.
+((@@ (spartan packages mixed) %native-outputs-available?) (const #t))
 (use-modules (gnu system images raspberrypi))
 
 (test-begin "guile-cortex-a53")

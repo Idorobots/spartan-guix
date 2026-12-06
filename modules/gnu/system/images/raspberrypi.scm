@@ -49,18 +49,17 @@
 (define %rpi-boot-label "PIBOOT")
 
 (define* (make-raspberry-pi-build-policy #:key (system "aarch64-linux")
-                                       (build-system %system) (cortex-a53? #f)
+                                       (build-system %system)
                                        (mixed-packages '())
+                                       (forced-package-transform (lambda (p system) p))
                                        (package-transform (lambda (p system) p)))
-  "Select the board's package transform, extended by the host transform."
-  (when (and cortex-a53?
-             (not (string=? (gnu-triplet->nix-system system) "aarch64-linux")))
-    (error "Cortex-A53 policy requires aarch64-linux" system))
+  "Select the board's package transform, extended by the host transform.
+FORCED-PACKAGE-TRANSFORM applies required target fixes before the ordinary
+substitute-first selection.  It has the same signature as PACKAGE-TRANSFORM."
   (let ((platform-transform
-         (cond (cortex-a53? aarch64-cortex-a53-package-transform)
-               ((string=? (gnu-triplet->nix-system system) "armhf-linux")
-                armhf-package-transform)
-               (else aarch64-package-transform))))
+         (if (string=? (gnu-triplet->nix-system system) "armhf-linux")
+             armhf-package-transform
+             aarch64-package-transform)))
     (make-build-policy
      #:system system #:build-system build-system
      #:package-transform
@@ -70,15 +69,22 @@
                                    shepherd-0.10 shepherd-1.0
                                    guile-ssh guile-readline sudo
                                    linux-rpi2 linux-arm64-generic
-                                   linux-firmware-uncompressed)
-                              mixed-packages))))
+                                    linux-firmware-uncompressed)
+                               mixed-packages)
+     #:forced-package-transform forced-package-transform)))
 
 ;; The Pi OS policies keep GLib (including glib-minimal), Avahi and Guix native.
 ;; GLib/Avahi cannot use mixed compilation with the pinned cross-introspection
 ;; graph: it needs unsupported Python-package cross builds.  Guix reaches that
 ;; same graph through slirp4netns.  Do not add these to the mixed package set.
+;;
+;; The Pi 3 must always link Guile with the Cortex-A53 errata workaround.  Patch
+;; each Guile recipe before checking substitutes, retaining its bootstrap graph.
+
 (define %rpi2-build-policy (make-raspberry-pi-build-policy #:system "armhf-linux"))
-(define %rpi3-build-policy (make-raspberry-pi-build-policy #:cortex-a53? #t))
+(define %rpi3-build-policy
+  (make-raspberry-pi-build-policy
+   #:forced-package-transform aarch64-cortex-a53-guile-transform))
 (define %rpi4-build-policy (make-raspberry-pi-build-policy))
 (define %rpi5-build-policy (make-raspberry-pi-build-policy))
 

@@ -494,21 +494,26 @@ Extend a host after adding its services:
    #:package-transform my-host-package-transform))
 #+end_src
 
-Use =#:system "aarch64-linux"= with =#:cortex-a53? #t= for Pi 3, and leave
-=#:cortex-a53?= false for Pi 4. =#:build-system= defaults to the runner's native
+Use =#:system "aarch64-linux"= with
+=#:forced-package-transform aarch64-cortex-a53-guile-transform= from
+=(spartan packages build-fixes)= for Pi 3. Pi 4 uses the default identity forced
+transform. =#:build-system= defaults to the runner's native
 Guix platform, independently of the command's =--system=. Replacing a policy
 on an inherited OS replaces the previous board selection, without stacking it.
 The optional host transform takes =(package output-system)= and returns a recipe;
 it composes after the board's platform transform.
 
-For every package, mixed or not, the policy checks the untouched upstream recipe's
-exact outputs before applying the transform. A hit preserves that upstream recipe's
-whole dependency graph and never consults the transform or mixed package set, so an
-available substitute always wins. On a miss, the same function transforms the
+For every package, mixed or not, the policy applies =forced-package-transform=
+before checking exact outputs. It defaults to identity, takes
+=(package output-system)= and must be idempotent. On Pi 3 it patches each target
+Guile recipe in place, preserving bootstrap variants and their dependency graphs;
+build-machine copies remain outside its scope. Substitutes of the fixed recipe
+are still eligible. A hit preserves that recipe's whole dependency graph and
+never consults the ordinary transform or mixed package set. On a miss, the ordinary function transforms the
 selected native or cross recipe, and the mapper visits dependencies in their actual
 compilation context. Mixed-package membership only decides native versus cross
-compilation on that miss; required fixes therefore apply only when the package is
-actually compiled. All declared outputs must
+compilation on that miss. Ordinary build fixes therefore apply only when compiling;
+the forced Cortex-A53 workaround always precedes substitute selection. All declared outputs must
 be local or substitutable. Decisions are
 memoized for the invocation; query errors propagate. Checks use a separate daemon
 connection with daemon defaults, not command-specific substitute URL/options.
@@ -519,8 +524,8 @@ explicitly use =make-build-policy= and import =(spartan system image)= for
 host-side disk assembly. The pinned-Guix integration delegates unchanged for OS
 objects without a policy and never rebinds upstream image-tool packages.
 
-=make-build-policy= takes =#:mixed-packages= and one =#:package-transform=,
-along with the output and build systems. It has no default mixed roots or
+=make-build-policy= takes =#:mixed-packages=, =#:forced-package-transform= and
+=#:package-transform=, along with the output and build systems. It has no default mixed roots or
 platform corrections. The transform must be idempotent, takes
 =(package output-system)=, and handles all recipe changes, including Guile SDK
 corrections. Image tools use it in their own output context.
@@ -531,7 +536,7 @@ The Pi factory selects one implementation from =(spartan packages build-fixes)=:
 |----------+-------------------+-------|
 | ARMhf | =armhf-package-transform= | Shared OS corrections, Guile SDK corrections and ARMhf library/test corrections. |
 | AArch64 | =aarch64-package-transform= | Shared OS and Guile SDK corrections. |
-| AArch64 Cortex-A53 | =aarch64-cortex-a53-package-transform= | AArch64 corrections plus Guile's erratum 843419 linker workaround. |
+| AArch64 Cortex-A53 | =aarch64-package-transform=, preceded by forced =aarch64-cortex-a53-guile-transform= | AArch64 corrections, with Guile's erratum 843419 workaround applied before substitute selection. |
 
 The transform applies SDK corrections to cross-built Guile and the Cortex-A53
 linker correction to native and cross-built AArch64 Guile. Supply additional

@@ -41,13 +41,17 @@
 
 (define* (make-build-policy #:key system (build-system %system)
                             (mixed-packages '())
+                            (forced-package-transform (lambda (p system) p))
                             (package-transform (lambda (p system) p)))
   "Make an explicitly selected native-first OS build policy.
 SYSTEM is the OS output architecture; BUILD-SYSTEM is the runner architecture.
-Every package, mixed or not, uses its untouched upstream recipe whenever its exact
-outputs are local or substitutable.  On a miss, PACKAGE-TRANSFORM runs and the
-mixed set decides whether to cross-build.  MIXED-PACKAGES therefore only affect
-the compile fallback, never the substitute decision.
+FORCED-PACKAGE-TRANSFORM takes a package and output system and applies required
+fixes before substitute selection on the OS architecture.  Like PACKAGE-TRANSFORM,
+it must be idempotent and preserve each recipe's dependency graph.  A substitute
+of the fixed recipe is still eligible; build-machine packages are not forced.
+Every other package, mixed or not, uses its untouched upstream recipe whenever its
+exact outputs are local or substitutable.  On a miss, PACKAGE-TRANSFORM runs and
+the mixed set decides whether to cross-build.
 PACKAGE-TRANSFORM takes a package and output system and must be idempotent.
 Image tools use it in their own build-system context; platform transforms must
 respect the package's effective output system."
@@ -56,17 +60,29 @@ respect the package's effective output system."
     (lambda (native-output-check prepare)
       (let* ((system (gnu-triplet->nix-system system))
              (build-system (gnu-triplet->nix-system build-system))
+             (force-package
+              ;; Transform each original recipe, including bootstrap variants,
+              ;; rather than replacing same-name packages with one final recipe.
+              (memoize
+               (lambda (p destination)
+                 (if (string=? destination system)
+                     (parameterize ((%current-system destination)
+                                    (%current-target-system #f))
+                       (forced-package-transform p destination))
+                     p))))
              (runtime
               (make-mixed-compilation-rewriter
                #:runtime-system system #:system build-system
                #:package-transform package-transform
                #:native-output-check native-output-check
+               #:forced-package-transform force-package
                #:consumers mixed-packages)))
         (call-with-values
             (lambda ()
               (make-native-first-package-mapper
                package-transform
                #:native-output-check native-output-check
+               #:forced-package-transform force-package
                #:select-package
                (lambda (p destination target)
                  ;; Native/implicit build inputs may not have passed through

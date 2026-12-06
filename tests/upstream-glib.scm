@@ -9,6 +9,7 @@
              (guix packages)
              (guix store)
              (spartan system build-policy)
+             (spartan packages build-fixes)
              (srfi srfi-1)
              (srfi srfi-64))
 
@@ -29,7 +30,8 @@
   ;; GLib and GI are ordinary (non-mixed) packages, so the upstream hit wins.
   (define policy
     (make-raspberry-pi-build-policy
-     #:cortex-a53? #t #:build-system "x86_64-linux"
+     #:forced-package-transform aarch64-cortex-a53-guile-transform
+     #:build-system "x86_64-linux"
      #:package-transform
      (lambda (p system) (set! transforms (cons p transforms)) p)))
   (parameterize

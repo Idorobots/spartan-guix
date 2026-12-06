@@ -68,7 +68,109 @@
     (let* ((policy (make-build-policy #:system "armhf-linux"))
            (bag (package->bag (build-policy-package policy guile-3.0)
                              "armhf-linux" #f #:graft? #f)))
-       (and (string=? "armhf-linux" (bag-system bag)) (not (bag-target bag)))))
+        (and (string=? "armhf-linux" (bag-system bag)) (not (bag-target bag)))))
+
+  (for-each
+   (lambda (hit?)
+     (test-assert
+         (string-append "forced transforms preserve distinct same-name bootstrap recipes on a "
+                        (if hit? "hit" "miss"))
+       ;; Model bootstrap Guile -> bootstrap pkg-config -> final Guile.  The
+       ;; bootstrap and final tools deliberately share a name and version.
+       ;; Neither variant is hidden: correctness must follow from transforming
+       ;; each recipe, not from special-casing bootstrap package properties.
+       (let* ((bootstrap (fixture "forced-bootstrap-tool"))
+              (intermediate (fixture "forced-bootstrap-consumer" (list bootstrap)))
+              (base (package (inherit bootstrap) (inputs (list intermediate))))
+              (transform
+               (lambda (p system)
+                 (if (or (not (string=? (package-name p) "forced-bootstrap-tool"))
+                         (assq-ref (package-properties p) 'forced?))
+                     p
+                     (package (inherit p)
+                       (arguments (list #:builder #~(begin (mkdir #$output)
+                                                          (display "fixed"))))
+                       (properties (acons 'forced? #t (package-properties p)))))))
+              (policy (make-build-policy #:system "aarch64-linux"
+                                         #:forced-package-transform transform)))
+         (parameterize ((available? (const hit?)))
+           (let* ((selected (build-policy-package policy bootstrap))
+                  (bag (package->bag selected "aarch64-linux" #f #:graft? #f)))
+             ;; Check before deriving: a regression must fail immediately rather
+             ;; than enter the cycle and consume unbounded memory in this test.
+             (and (not (assoc "forced-bootstrap-consumer" (bag-build-inputs bag)))
+                  (string=? (derivation-file-name (drv (transform bootstrap "aarch64-linux")
+                                                       "aarch64-linux"))
+                            (derivation-file-name (drv selected "aarch64-linux")))
+                  (not (string=?
+                        (derivation-file-name (drv bootstrap "aarch64-linux"))
+                        (derivation-file-name
+                         (drv (build-policy-package policy base) "aarch64-linux"))))))))))
+   '(#t #f))
+
+  (for-each
+   (lambda (hit?)
+     (test-assert
+         (if hit? "a forced transform precedes a mixed root's substitute check"
+                  "a mixed miss applies the ordinary transform after the forced transform")
+       (let* ((base (fixture "forced-selection-order"))
+              (queries '()) (ordinary-calls '())
+              (force-package
+               (lambda (p system)
+                 (if (and (string=? (package-name p) (package-name base))
+                          (string=? (package-version p) "1"))
+                     (package (inherit p) (version "forced")) p)))
+              (policy
+               (make-build-policy
+                #:system "aarch64-linux" #:build-system "x86_64-linux"
+                #:mixed-packages (list base)
+                #:forced-package-transform force-package
+                #:package-transform
+                (lambda (p system)
+                  (if (string=? (package-name p) (package-name base))
+                      (begin
+                        (set! ordinary-calls (cons (package-version p) ordinary-calls))
+                        (if (string=? (package-version p) "forced")
+                            (package (inherit p) (version "fallback")) p))
+                      p)))))
+         (parameterize ((available? (lambda (p candidate system)
+                                     (when (string=? (package-name p) (package-name base))
+                                       (set! queries (cons (package-version p) queries)))
+                                     hit?)))
+           (let* ((selected (drv (build-policy-package policy base) "aarch64-linux"))
+                  (expected (package (inherit base) (version (if hit? "forced" "fallback"))))
+                  (expected (if hit? (drv expected "aarch64-linux")
+                                (package-cross-derivation store expected "aarch64-linux-gnu"
+                                                          "x86_64-linux" #:graft? #f))))
+             (and (pair? queries) (string=? "forced" (last queries))
+                  (not (member "1" queries))
+                  (if hit? (null? ordinary-calls)
+                      (and (pair? ordinary-calls)
+                           (string=? "forced" (last ordinary-calls))))
+                  (string=? (derivation-file-name expected) (derivation-file-name selected))))))))
+   '(#t #f))
+
+  (test-assert "one mixed adapter forces target recipes and preserves build-machine recipes"
+    (let* ((base (fixture "forced-target-scope"))
+           (policy
+            (make-build-policy
+             #:system "aarch64-linux" #:build-system "x86_64-linux"
+             #:mixed-packages (list base)
+             #:forced-package-transform
+             (lambda (p system)
+               (if (and (string=? (package-name p) (package-name base))
+                        (string=? (package-version p) "1"))
+                   (package (inherit p) (version "forced")) p))))
+           (selected (build-policy-package policy base)))
+      (and (string=? "forced-target-scope-1"
+                     (bag-name (package->bag selected "x86_64-linux" #f #:graft? #f)))
+           (string=? "forced-target-scope-forced"
+                     (bag-name (package->bag selected "x86_64-linux" "aarch64-linux-gnu"
+                                             #:graft? #f)))
+           (string=? "forced-target-scope-forced"
+                     (bag-name (package->bag selected "aarch64-linux" #f #:graft? #f)))
+           (string=? "forced-target-scope-1"
+                     (bag-name (package->bag selected "x86_64-linux" #f #:graft? #f))))))
 
   (test-assert "OS roots are registered lazily and share a native-output batch"
     (let* ((binding (module-variable (resolve-module '(spartan packages mixed))
@@ -351,13 +453,15 @@
            (bag? (package->bag fixed "x86_64-linux" #f #:graft? #f)))))
 
   (for-each
-   (lambda (system cortex?)
-     (let* ((marked (fixture (string-append "marked-" system (if cortex? "-a53" ""))))
-            (ordinary (fixture (string-append "ordinary-" system)))
+   (lambda (entry)
+     (let* ((system (car entry)) (forced (cadr entry)) (label (caddr entry))
+            (marked (fixture (string-append "marked-" system "-" label)))
+            (ordinary (fixture (string-append "ordinary-" system "-" label)))
             (policy (make-raspberry-pi-build-policy
                      #:system system #:build-system "x86_64-linux"
-                     #:cortex-a53? cortex? #:mixed-packages (list marked))))
-       (test-assert (string-append system (if cortex? " A53" "") ": selective cross fallback")
+                     #:forced-package-transform (or forced (lambda (p system) p))
+                     #:mixed-packages (list marked))))
+       (test-assert (string-append system " " label ": selective cross fallback")
          (let ((normal (package->bag (build-policy-package policy ordinary) system #f))
                (mixed (package->bag (build-policy-package policy marked) system #f)))
            (and (string=? system (bag-system normal)) (not (bag-target normal))
@@ -365,7 +469,7 @@
                 (string=? (if (string=? system "armhf-linux")
                               "arm-linux-gnueabihf" "aarch64-linux-gnu")
                           (bag-target mixed)))))
-       (test-assert (string-append system ": image tools query only their host architecture")
+       (test-assert (string-append system " " label ": image tools query only their host architecture")
          (let ((systems '()))
            (parameterize ((available? (lambda (p candidate system)
                                        (set! systems (cons system systems)) #t)))
@@ -373,23 +477,33 @@
                (and (string=? (derivation-file-name (drv genimage "x86_64-linux"))
                              (derivation-file-name (drv tool "x86_64-linux")))
                     (pair? systems) (every (lambda (s) (string=? s "x86_64-linux")) systems))))))
-       (test-assert (string-append system (if cortex? " A53" "")
-                                  ": a substitute also wins for a mixed root")
+       (test-assert (string-append system " " label
+                                   (if (not forced)
+                                       ": a substitute wins for a mixed root"
+                                       ": a forced package overrides the substitute"))
          (parameterize ((available? (const #t)))
            (let ((fresh (make-raspberry-pi-build-policy
                          #:system system #:build-system "x86_64-linux"
-                         #:cortex-a53? cortex?)))
-             (string=?
-              (derivation-file-name (drv guile-3.0 system))
-              (derivation-file-name
-               (drv (build-policy-package fresh guile-3.0) system))))))
-       (test-assert (string-append system ": same-platform marked requests stay native")
+                         #:forced-package-transform (or forced (lambda (p system) p)))))
+             (if (not forced)
+                 (string=?
+                  (derivation-file-name (drv guile-3.0 system))
+                  (derivation-file-name
+                   (drv (build-policy-package fresh guile-3.0) system)))
+                 (not (string=?
+                       (derivation-file-name (drv guile-3.0 system))
+                       (derivation-file-name
+                        (drv (build-policy-package fresh guile-3.0) system))))))))
+       (test-assert (string-append system " " label ": same-platform marked requests stay native")
          (let* ((native (make-raspberry-pi-build-policy
                          #:system system #:build-system system
-                         #:cortex-a53? cortex? #:mixed-packages (list marked)))
+                         #:forced-package-transform (or forced (lambda (p system) p))
+                         #:mixed-packages (list marked)))
                 (bag (package->bag (build-policy-package native marked) system #f)))
            (and (string=? system (bag-system bag)) (not (bag-target bag)))))))
-   '("armhf-linux" "aarch64-linux" "aarch64-linux") '(#f #t #f)))
+   (list (list "armhf-linux" #f "armhf")
+         (list "aarch64-linux" #f "aarch64")
+         (list "aarch64-linux" aarch64-cortex-a53-guile-transform "A53"))))
 
 (define runner (test-runner-current))
 (test-end "build-policy")

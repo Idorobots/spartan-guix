@@ -44,26 +44,33 @@
          (test-assert
              (string-append system (if cortex? " Cortex-A53" "") " Guile "
                             (package-version base) (if cross? " cross" " native")
-                            ": one idempotent transform selects SDK and linker corrections")
+                            ": idempotent forced and ordinary transforms select SDK and linker corrections")
            (parameterize ((%current-system (if cross? "x86_64-linux" system))
                           (%current-target-system
                            (and cross? (if (string=? system "armhf-linux")
                                            "arm-linux-gnueabihf" "aarch64-linux-gnu"))))
-             (let* ((fixed (transform base system))
-                    (text (object->string (package-arguments fixed))))
-               (and (eq? fixed (transform fixed system))
+             (let* ((fixed (transform (if cortex?
+                                         (aarch64-cortex-a53-guile-transform base system)
+                                         base)
+                                     system))
+                     (text (object->string (package-arguments fixed))))
+               (and (eq? fixed (transform (if cortex?
+                                             (aarch64-cortex-a53-guile-transform fixed system)
+                                             fixed)
+                                         system))
                     (eq? cortex? (and (string-contains text "--fix-cortex-a53-843419") #t))
                     (eq? cross? (and (string-contains text "use-native-sdk-preprocessor") #t))
                     (eq? cross? (and (string-contains text "use-native-sdk-pkg-config") #t))
                     (not (string-contains text "--disable-jit")))))))
        '(#f #t)))
     (list guile-3.0 guile-3.0-latest)))
- (list armhf-package-transform aarch64-package-transform aarch64-cortex-a53-package-transform)
+ (list armhf-package-transform aarch64-package-transform aarch64-package-transform)
  '("armhf-linux" "aarch64-linux" "aarch64-linux") '(#f #f #t))
 
 (test-assert "Pi 3 kernel native hit keeps the upstream derivation under the active OS policy"
   (let* ((base (@ (nongnu packages linux) linux-arm64-generic))
-         (policy (make-raspberry-pi-build-policy #:cortex-a53? #t)))
+         (policy (make-raspberry-pi-build-policy
+                  #:forced-package-transform aarch64-cortex-a53-guile-transform)))
     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?)
                     (lambda (p candidate system) (eq? p base))))
       (let* ((selected
@@ -147,8 +154,8 @@
               (let ((fixed (transform base system)))
                 (eq? fixed (transform fixed system))))
             (list kbd glib pango libgpg-error util-linux util-linux+udev)))
-   (list armhf-package-transform aarch64-package-transform aarch64-cortex-a53-package-transform)
-   '("armhf-linux" "aarch64-linux" "aarch64-linux")))
+   (list armhf-package-transform aarch64-package-transform)
+   '("armhf-linux" "aarch64-linux")))
 
 (test-assert "common sandbox and test fallbacks retain their fixes"
   (and (string-contains (object->string

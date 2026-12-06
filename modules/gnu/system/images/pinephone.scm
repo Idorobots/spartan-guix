@@ -31,7 +31,8 @@
 (define %pinephone-build-policy
   (make-build-policy
    #:system "aarch64-linux"
-   #:package-transform aarch64-cortex-a53-package-transform
+   #:package-transform aarch64-package-transform
+   #:forced-package-transform aarch64-cortex-a53-guile-transform
    #:mixed-packages (list guile-3.0 guile-3.0-latest shepherd-0.10 shepherd-1.0
                           guile-ssh guile-readline sudo linux-pinephone
                           u-boot-pinephone realtek-firmware anx7688-firmware)))
