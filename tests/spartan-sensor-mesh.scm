@@ -4,6 +4,8 @@
              (gnu system)
              (gnu system shadow)
              (guix gexp)
+             (guix monads)
+             (guix store)
              (ice-9 format)
              (spartan packages nut)
              (spartan packages spartan-sensor-mesh)
@@ -37,6 +39,17 @@
     (cond ((null? rest) #f)
           ((eq? (car rest) keyword) (cadr rest))
           (else (loop (cdr rest))))))
+
+;; Evaluate the lowered constructor expression, without starting a process.
+;; Inspecting its printed form alone misses unquoted lists in generated code.
+(define (start-arguments config)
+  (with-store store
+    (let ((lowered (run-with-store store
+                     (lower-gexp (shepherd-service-start (car (services config)))
+                                 #:system "x86_64-linux" #:target #f)))
+          (env (make-fresh-user-module)))
+      (module-define! env 'make-forkexec-constructor (lambda args args))
+      (eval (lowered-gexp-sexp lowered) env))))
 
 (define default (spartan-sensor-mesh-configuration))
 (define service (car (services default)))
@@ -82,6 +95,32 @@
        (string-contains custom-text "127.0.0.1")
        (string-contains custom-text "REST_PORT=")
        (string-contains custom-text "9090")))
+
+(test-assert "default constructor evaluates with no config argument or custom environment"
+  (let* ((args (start-arguments default))
+         (command (car args))
+         (environment (keyword-argument args #:environment-variables)))
+    (and (= 1 (length command))
+         (string-suffix? "/bin/spartan-sensor-mesh" (car command))
+         (= 2 (length environment))
+         (member "HOME=/var/lib/spartan-sensor-mesh" environment)
+         (every string? environment))))
+
+(test-equal "config filename evaluates as a command argument, not a procedure call"
+  '("/etc/ssm/config.json")
+  (cdr (car (start-arguments custom))))
+
+(test-assert "file-like config and nonempty custom environment evaluate as data"
+  (let* ((config (spartan-sensor-mesh-configuration
+                  (config-file (plain-file "sensor-mesh-test.json" "{}"))
+                  (environment-variables '("EXAMPLE=one" "OTHER=two"))))
+         (args (start-arguments config))
+         (command (car args))
+         (environment (keyword-argument args #:environment-variables)))
+    (and (= 2 (length command))
+         (string-prefix? "/gnu/store/" (cadr command))
+         (string-suffix? "-sensor-mesh-test.json" (cadr command))
+         (equal? '("EXAMPLE=one" "OTHER=two") (take-right environment 2)))))
 
 (define nut-config
   (spartan-sensor-mesh-configuration (nut nut)))

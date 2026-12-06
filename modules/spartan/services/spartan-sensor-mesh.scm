@@ -213,7 +213,7 @@
       (start #~(make-forkexec-constructor
                 (append
                  (list #$(file-append package "/bin/spartan-sensor-mesh"))
-                 #$(if config-file (list config-file) '()))
+                 (list #$@(if config-file (list config-file) '())))
                 #:user #$user
                 #:group #$group
                 #:directory #$data
@@ -243,7 +243,7 @@
                      (list (string-append "JAVA_TOOL_OPTIONS=-Dconfig.file="
                                           #$application-config))
                      '())
-                 #$environment)
+                 (list #$@environment))
                 #:log-file #$log))
       (stop #~(make-kill-destructor))))))
 
