@@ -84,12 +84,12 @@
     (outputs-available? store base "aarch64-linux" #:valid? (const #f)
                          #:substitutes (lambda args (error "query failed"))))
 
-  (define* (batch-checks proc #:key (transform (lambda (p system) p))
-                         (valid? (const #f)) (substitutes (lambda (store paths) paths))
+  (define* (batch-checks proc #:key (valid? (const #f))
+                         (substitutes (lambda (store paths) paths))
                          (batch-size 256))
     (call-with-values
         (lambda ()
-          (make-native-output-checker transform #:valid? valid?
+          (make-native-output-checker #:valid? valid?
                                       #:substitutes substitutes #:batch-size batch-size))
       proc))
   (define (output-paths p system)
@@ -182,17 +182,23 @@
               (lset= string=? (car queries) (output-paths b "aarch64-linux"))))
        #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
 
-  (test-assert "batched candidates use transformed native output paths"
+  (test-assert "batched native hits query upstream output paths before transforming"
     (let* ((p (fixture "batch-transform"))
-           (fixed (package (inherit p) (version "2")))
-           (queries '()))
+           (queries '()) (transforms 0))
       (batch-checks
        (lambda (check register)
          (register (list p) "aarch64-linux")
-         (and (check fixed fixed "aarch64-linux")
-              (= 1 (length queries))
-              (lset= string=? (car queries) (output-paths fixed "aarch64-linux"))))
-       #:transform (lambda (p system) (package (inherit p) (version "2")))
+         (call-with-values
+             (lambda ()
+               (make-native-first-package-mapper
+                (lambda (p system) (set! transforms (+ transforms 1)) p)
+                #:native-output-check check))
+           (lambda (rewrite owns?)
+             (and (string=? (derivation-file-name (drv p))
+                            (derivation-file-name (drv (rewrite p))))
+                  (zero? transforms)
+                  (= 1 (length queries))
+                  (lset= string=? (car queries) (output-paths p "aarch64-linux"))))))
        #:substitutes (lambda (store paths) (set! queries (cons paths queries)) paths))))
 
   (test-assert "batching a native hit never transforms its fallback-only dependencies"
@@ -206,8 +212,7 @@
                           #:fallback (lambda (p) (error "unexpected fallback")))))
            (string=? (derivation-file-name (drv p))
                      (derivation-file-name (drv selected)))))
-       #:transform (lambda (p system)
-                     (when (eq? p child) (error "unexpected dependency transform")) p))))
+       #:substitutes (lambda (store paths) paths))))
 
   (test-assert "a fallback queues sibling native checks together"
     (let* ((a (fixture "batch-sibling-a")) (b (fixture "batch-sibling-b"))
@@ -253,7 +258,7 @@
                           (package-cross-derivation store p "aarch64-linux-gnu"
                                                     "x86_64-linux" #:graft? #f))))))))
 
-  (test-assert "the original native candidate and routed candidate both reach the availability check"
+  (test-assert "the exact upstream recipe reaches the availability check"
     (let* ((library (fixture "native-original-library"))
            (base (fixture "native-original-consumer" (list library)))
            (checked #f))
@@ -263,7 +268,7 @@
                                    #f)))
         (let ((selected (package-with-compilation-system base #:system "x86_64-linux")))
           (bag-for selected)
-          (and checked (not (eq? base checked))
+          (and (eq? base checked)
                (string=? "x86_64-linux" (bag-system (bag-for selected))))))))
 
   (test-assert "native substitutes are rejected when propagated library paths differ"
@@ -301,14 +306,16 @@
               (cross (fixture (string-append "cross-consumer-" suffix) (list library))))
          (parameterize ((available?
                          (lambda (p candidate system)
-                           (cond ((string-prefix? "native-consumer" (package-name p)) #t)
+                           (cond ((string-prefix? "native-consumer" (package-name p))
+                                  native-library?)
                                  ((string-prefix? "cross-consumer" (package-name p)) #f)
                                  (else native-library?)))))
            (let* ((native (package-with-compilation-system native #:system "x86_64-linux"))
                   (cross (package-with-compilation-system cross #:system "x86_64-linux"))
                   (lib (package-with-compilation-system library #:system "x86_64-linux"))
                   (lib-drv (drv lib)))
-             (and (string=? "aarch64-linux" (bag-system (bag-for native)))
+             (and (string=? (if native-library? "aarch64-linux" "x86_64-linux")
+                            (bag-system (bag-for native)))
                   (string=? "x86_64-linux" (bag-system (bag-for cross)))
                   (every (lambda (p)
                            (member (derivation-file-name lib-drv)

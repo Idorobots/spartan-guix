@@ -81,8 +81,8 @@
         (lambda ()
           (variable-set!
            binding
-           (lambda (transform)
-             (make-checker transform #:valid? (const #f)
+           (lambda ()
+             (make-checker #:valid? (const #f)
                            #:substitutes (lambda (store paths)
                                            (set! queries (cons paths queries)) paths)))))
         (lambda ()
@@ -104,8 +104,8 @@
 
   (for-each
    (lambda (hit?)
-     (test-assert (if hit? "one transform supplies the eligible native mixed candidate"
-                          "the same transform supplies the selected cross recipe")
+     (test-assert (if hit? "a substitute wins over transforming a mixed root"
+                          "a miss still supplies the selected cross recipe")
        (let* ((base (fixture (if hit? "single-transform-hit" "single-transform-miss")))
               (queries '())
               (transform
@@ -121,15 +121,16 @@
          (parameterize ((available? (lambda (p candidate system)
                                      (set! queries (cons (package-version p) queries)) hit?)))
            (let* ((selected (drv (build-policy-package policy base) "armhf-linux"))
-                  (expected-base (package (inherit base) (version (if hit? "native" "cross"))))
+                  (expected-base (if hit? base
+                                     (package (inherit base) (version "cross"))))
                   (expected (if hit? (drv expected-base "armhf-linux")
                                 (package-cross-derivation store expected-base "arm-linux-gnueabihf"
                                                           "x86_64-linux" #:graft? #f))))
-             (and (member "native" queries)
+             (and (member "1" queries)
                   (string=? (derivation-file-name selected) (derivation-file-name expected))))))))
    '(#t #f))
 
-  (test-assert "package transforms precede native lookup even for hidden dependencies"
+  (test-assert "hidden dependencies check upstream recipes before transforming on a miss"
     (let* ((child (fixture "required-hidden-child"))
            (fixed (package (inherit child) (version "2")))
            (base (package (inherit (fixture "required-hidden-parent"))
@@ -142,7 +143,7 @@
       (parameterize ((available? (lambda (p candidate system)
                                   (set! queries (cons p queries)) (eq? p fixed))))
         (let ((selected (drv (build-policy-package policy base) "armhf-linux")))
-          (and (memq fixed queries) (not (memq child queries))
+          (and (memq child queries) (not (memq fixed queries))
                (member (derivation-file-name (drv fixed "armhf-linux"))
                        (map derivation-input-path (derivation-inputs selected))))))))
 
@@ -204,7 +205,7 @@
                             (derivation-file-name selected))))))))
    '(#t #f))
 
-  (test-assert "a transformed native hit cuts off dependency traversal"
+  (test-assert "an upstream native hit cuts off transformation and dependency traversal"
     (let* ((child (fixture "hit-child"))
            (base (fixture "hit-parent" (list child)))
            (calls '()) (queries '()))
@@ -216,10 +217,9 @@
                (lambda (p system) (set! calls (cons p calls)) p)))
           (lambda (rewrite owns?)
             (let ((p (rewrite base)))
-              (and (null? queries) (null? calls)
-                   (string=? (derivation-file-name (drv base "x86_64-linux"))
+              (and (string=? (derivation-file-name (drv base "x86_64-linux"))
                              (derivation-file-name (drv p "x86_64-linux")))
-                    (equal? calls (list base)) (equal? queries '("hit-parent")))))))))
+                   (null? calls) (equal? queries '("hit-parent")))))))))
 
   (test-assert "OS policy lowering does not reuse a cached unselected service reference"
     (let* ((child (fixture "cached-os-service-child"))
@@ -288,32 +288,23 @@
                      (if (eq? p base) (package (inherit p) (version "fixed")) p))))
           (lambda (rewrite owns?)
             (let ((selected (drv (rewrite base) "x86_64-linux")))
-               (and (equal? fixed '("retained-child" "missing-parent"))
+               (and (equal? fixed '("missing-parent"))
                    (member (derivation-file-name (drv child "x86_64-linux"))
                            (map derivation-input-path (derivation-inputs selected))))))))))
 
-  (test-assert "mixed fallback checks the original recipe and rejects incompatible native library paths"
+  (test-assert "a mixed adapter prefers the exact upstream recipe on a hit"
     (let* ((library (fixture "fallback-library"))
            (base (package (inherit (fixture "fallback-consumer"))
-                   (propagated-inputs (list library))))
-           (seen? #f))
+                   (propagated-inputs (list library)))))
       (parameterize
-          ((available?
-            (lambda (p candidate system)
-              (if (eq? p base)
-                  (begin
-                    (set! seen? #t)
-                    ((@@ (spartan packages mixed) native-candidate-usable?)
-                     store p candidate system #:valid? (const #t)))
-                  #f))))
+          ((available? (lambda (p candidate system) (eq? p candidate))))
         (call-with-values
             (lambda () (make-native-first-package-mapper (lambda (p system) p)))
           (lambda (rewrite owns?)
-            (let* ((p (rewrite (package-with-compilation-system
-                               base #:system "x86_64-linux")))
-                   (bag (package->bag p "armhf-linux" #f #:graft? #f)))
-              (and seen? (string=? "x86_64-linux" (bag-system bag))
-                   (string=? "arm-linux-gnueabihf" (bag-target bag)))))))))
+            (let ((p (rewrite (package-with-compilation-system
+                               base #:system "x86_64-linux"))))
+              (string=? (derivation-file-name (drv base "armhf-linux"))
+                        (derivation-file-name (drv p "armhf-linux")))))))))
 
   (test-assert "implicit cross-build tools receive host fixes, not target fixes"
     (call-with-values
@@ -382,17 +373,16 @@
                (and (string=? (derivation-file-name (drv genimage "x86_64-linux"))
                              (derivation-file-name (drv tool "x86_64-linux")))
                     (pair? systems) (every (lambda (s) (string=? s "x86_64-linux")) systems))))))
-       (test-equal (string-append system (if cortex? " A53" "")
-                                 ": substitutes cannot bypass a required runtime fix")
-         cortex?
+       (test-assert (string-append system (if cortex? " A53" "")
+                                  ": a substitute also wins for a mixed root")
          (parameterize ((available? (const #t)))
            (let ((fresh (make-raspberry-pi-build-policy
                          #:system system #:build-system "x86_64-linux"
                          #:cortex-a53? cortex?)))
-             (not (string=?
-                   (derivation-file-name (drv guile-3.0 system))
-                   (derivation-file-name
-                    (drv (build-policy-package fresh guile-3.0) system)))))))
+             (string=?
+              (derivation-file-name (drv guile-3.0 system))
+              (derivation-file-name
+               (drv (build-policy-package fresh guile-3.0) system))))))
        (test-assert (string-append system ": same-platform marked requests stay native")
          (let* ((native (make-raspberry-pi-build-policy
                          #:system system #:build-system system

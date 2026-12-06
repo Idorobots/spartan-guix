@@ -32,9 +32,11 @@
                   (consumers '()))
      "Return a runtime dependency rewriter with explicit mixed CONSUMERS.
 Route declared runtime inputs, propagated libraries and replacements before
-adapting selected packages.  Native consumers align duplicate selected inputs;
-cross consumers retain their build-machine tools.  PACKAGE-TRANSFORM takes a
-package and output system and forms native candidates and cross recipes.
+adapting selected packages.  A consumer whose exact upstream outputs are local or
+substitutable is returned unchanged; its transform and cross compilation run only
+on a miss.  Native consumers align duplicate selected inputs; cross consumers
+retain their build-machine tools.  PACKAGE-TRANSFORM takes a package and output
+system and forms native candidates and cross recipes.
 No packages or platform fixes are selected by default."
      (let ((system (gnu-triplet->nix-system system))
            (runtime-system (gnu-triplet->nix-system runtime-system)))
@@ -57,7 +59,9 @@ No packages or platform fixes are selected by default."
          (mlambdaq (p)
            (let ((selected (rewrite-package p)))
              (if (memq p consumers)
+                 ;; PWC selects the exact upstream P on a hit at lowering time.
                  (package-with-compilation-system selected #:system system
+                                                  #:upstream p
                                                   #:package-transform package-transform
                                                   #:native-output-check native-output-check)
                  selected))))
@@ -257,9 +261,9 @@ platform.  This keeps recipe fixes inside the lowerer's captured recipe."
                                           #:key (native-output-check check-native-outputs)
                                           (select-package (lambda (p system target) p)))
   "Return two procedures: a lazy native-first mapper and its ownership predicate.
-TRANSFORM takes a recipe and its output system and forms the eligible native
-candidate or cross recipe.  It must be idempotent.  An exact native hit
-retains that candidate's entire graph.  Only a miss visits fallback inputs.
+An exact native hit on the untouched upstream recipe is returned as-is, without
+calling TRANSFORM or SELECT-PACKAGE.  Only a miss applies TRANSFORM, which takes
+a recipe and its output system and must be idempotent, and visits fallback inputs.
 Compilation adapters are retained, so each input is selected in its own eventual
 native/cross context, rather than the enclosing image's architecture.
 SELECT-PACKAGE may select an adapter for a newly encountered fallback dependency;
@@ -349,13 +353,16 @@ it runs only after the original native-output check misses."
                 (lambda (system target)
                   (parameterize ((%current-system system)
                                  (%current-target-system target))
-                    (let ((candidate
-                           (transform base
-                                                 (gnu-triplet->nix-system
-                                                  (or target system)))))
-                      (if (and (not target)
-                               (native-output-check candidate candidate system))
-                          candidate
+                    ;; Prefer the untouched upstream recipe on an exact output
+                    ;; hit. Transformations and the mixed-package routing run only
+                    ;; after a miss, so a cached substitute is never rebuilt.
+                    (if (and (not target)
+                             (native-output-check base base system))
+                        base
+                        (let ((candidate
+                               (transform base
+                                          (gnu-triplet->nix-system
+                                           (or target system)))))
                           (let ((selected (select-package base system target)))
                             (if (eq? base selected)
                                 (map-inputs candidate)
@@ -437,15 +444,15 @@ it runs only after the original native-output check misses."
 (define (check-native-outputs package candidate system)
   ((%native-outputs-available?) package candidate system))
 
-(define* (make-native-output-checker transform
-                                    #:key (valid? valid-path?)
+(define* (make-native-output-checker #:key (valid? valid-path?)
                                     (substitutes substitutable-paths)
                                     (batch-size 256))
   "Return a native-output check and a lazy package-registration procedure.
 Register roots or fallback siblings with their native output SYSTEM.  The first
-missing-output lookup lowers that frontier's native candidates on one connection
-and queries distinct missing paths in batches.  Cache positive and negative
-metadata by exact store path for this checker, never across policy invocations."
+missing-output lookup lowers that frontier's untouched upstream recipes on one
+connection and queries distinct missing paths in batches.  Cache positive and
+negative metadata by exact store path for this checker, never across policy
+invocations."
   (define pending (make-hash-table))
   (define registered (make-hash-table))
   (define results (make-hash-table))
@@ -477,7 +484,7 @@ metadata by exact store path for this checker, never across policy invocations."
                              (%active-package-mapper #f) (%graft? #f))
                 (append-map
                  (lambda (p)
-                   (let ((drv (package-derivation store (transform p system)
+                   (let ((drv (package-derivation store p
                                                   system #:graft? #f)))
                      (if (substitutable-derivation? drv)
                          (map (lambda (output) (derivation-output-path (cdr output)))
@@ -533,15 +540,15 @@ native hit."
 (define package-with-compilation-system
   (memoize
    (lambda* (base #:key (system %system) (fallback identity)
+                   (upstream #f)
                    (package-transform (lambda (p system) p))
                    (native-output-check check-native-outputs))
-     "Prefer BASE's native outputs when local or substitutable, otherwise compile
-on SYSTEM, defaulting to the Guix runner's native platform.  Determine the output
-platform during lowering; same-platform compilation selection needs no query.
-PACKAGE-TRANSFORM takes a package and output system.  The same idempotent function
-forms native candidates and selected compilation recipes.  FALLBACK routes the
-transformed recipe's inputs on a miss or same-platform request.  Availability
-decisions are lazy and memoized.  Preserve output paths without copying."
+     "Compile BASE for SYSTEM with PACKAGE-TRANSFORM; used after an exact upstream
+miss.  The transformed recipe is built natively when its own outputs are
+available, otherwise cross-compiled from the runner platform.  Same-platform
+selection needs no query.  PACKAGE-TRANSFORM takes a package and output system and
+must be idempotent.  FALLBACK routes the transformed recipe's inputs on a miss or
+same-platform request.  Preserve output paths without copying."
      (let ((fallback-system (gnu-triplet->nix-system system)))
        (define (route-input input)
          (match input
@@ -570,29 +577,21 @@ decisions are lazy and memoized.  Preserve output paths without copying."
            (replacement (package-replacement base))
             (propagated-inputs (route-inputs (package-propagated-inputs base)))))
 
-        (define native-candidate
-          (memoize
-           (lambda (destination)
-             (parameterize ((%current-system destination) (%current-target-system #f))
-               (let ((fixed (package-transform base destination)))
-                 (cons fixed
-                       (package/inherit fixed
-                         (propagated-inputs
-                          (route-inputs (package-propagated-inputs fixed))))))))))
-
+        (define exact (or upstream base))
        (define selection-for
          (memoize
           (lambda (destination)
             (cond
+             ;; Same-platform requests compile; no output query is needed.
              ((string=? fallback-system destination) (cons destination #f))
-             ((native-output-check (car (native-candidate destination))
-                                   (cdr (native-candidate destination)) destination)
+             ;; Prefer the exact upstream recipe whenever its outputs are available.
+             ((native-output-check exact exact destination)
               (cons destination #t))
              (else (cons fallback-system #f))))))
 
        (define (recipe-for destination)
           (if (cdr (selection-for destination))
-              (cdr (native-candidate destination))
+              exact
               (fallback (package-transform candidate destination))))
 
         (define* (lower name #:key system target #:allow-other-keys)
@@ -606,29 +605,30 @@ decisions are lazy and memoized.  Preserve output paths without copying."
               (package->bag (recipe-for destination) compilation-system target
                             #:graft? #f))))
 
+       (define (recipe-at-construction)
+         (let* ((destination (gnu-triplet->nix-system
+                              (or (%current-target-system) (%current-system))))
+                (compilation-system (car (selection-for destination)))
+                (target (compilation-target compilation-system
+                                            (%current-system)
+                                            (%current-target-system))))
+           (parameterize ((%current-system compilation-system)
+                          (%current-target-system target))
+             (recipe-for destination))))
+
        (define adapted
          (package
            (inherit candidate)
             (location (package-location base))
             (arguments
-             (package-arguments
-              (package-transform base (gnu-triplet->nix-system
-                                       (or (%current-target-system) (%current-system))))))
+             (package-arguments (recipe-at-construction)))
            (build-system
             (build-system
               (name 'mixed-compilation)
               (description "Prefer native substitutes, otherwise compile on a selected platform")
               (lower lower)))
            (propagated-inputs
-            (let* ((destination (gnu-triplet->nix-system
-                                 (or (%current-target-system) (%current-system))))
-                   (compilation-system (car (selection-for destination)))
-                   (target (compilation-target compilation-system
-                                               (%current-system)
-                                               (%current-target-system))))
-              (parameterize ((%current-system compilation-system)
-                             (%current-target-system target))
-                (package-propagated-inputs (recipe-for destination)))))
+            (package-propagated-inputs (recipe-at-construction)))
            (replacement
             (let* ((destination (gnu-triplet->nix-system
                                  (or (%current-target-system) (%current-system))))

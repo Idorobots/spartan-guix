@@ -44,13 +44,15 @@
                             (package-transform (lambda (p system) p)))
   "Make an explicitly selected native-first OS build policy.
 SYSTEM is the OS output architecture; BUILD-SYSTEM is the runner architecture.
-MIXED-PACKAGES are the explicit cross-build roots on native-output misses.
+Every package, mixed or not, uses its untouched upstream recipe whenever its exact
+outputs are local or substitutable.  On a miss, PACKAGE-TRANSFORM runs and the
+mixed set decides whether to cross-build.  MIXED-PACKAGES therefore only affect
+the compile fallback, never the substitute decision.
 PACKAGE-TRANSFORM takes a package and output system and must be idempotent.
-The same function forms native candidates and selected cross recipes, including
-Guile SDK and hardware corrections.  Image tools use it in their own build-system
-context; platform transforms must respect the package's effective output system."
+Image tools use it in their own build-system context; platform transforms must
+respect the package's effective output system."
   (call-with-values
-      (lambda () (make-native-output-checker package-transform))
+      (lambda () (make-native-output-checker))
     (lambda (native-output-check prepare)
       (let* ((system (gnu-triplet->nix-system system))
              (build-system (gnu-triplet->nix-system build-system))
@@ -80,6 +82,10 @@ context; platform transforms must respect the package's effective output system.
               selected)
             (%make-build-policy
              system build-system
+             ;; RUNTIME returns an exact upstream package when its outputs are
+             ;; available, otherwise it routes the miss-based mixed recipe (so
+             ;; record inputs agree with the bag).  The native-first mapper then
+             ;; checks the exact upstream recipe before lowering either one.
              (memoize (lambda (p) (remember p (rewrite (runtime p)))))
              (memoize (lambda (p) (remember p (rewrite p))))
              owns? prepare)))))))

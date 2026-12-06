@@ -3,7 +3,6 @@
              (gnu packages guile)
              (gnu services shepherd)
              (gnu system image)
-             (gnu system images raspberrypi)
              (guix build-system)
              (guix gexp)
              (guix packages)
@@ -14,10 +13,11 @@
              (srfi srfi-1)
              (srfi srfi-64))
 
-(test-begin "guile-cortex-a53")
-
-;; Check the cross fallback independently of the current substituter cache.
+;; Select the forced-miss decision before constructing the OS records below.
 ((@@ (spartan packages mixed) %native-outputs-available?) (const #f))
+(use-modules (gnu system images raspberrypi))
+
+(test-begin "guile-cortex-a53")
 
 (define (configure-flags package system target)
   (parameterize ((%current-system system)

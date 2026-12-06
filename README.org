@@ -501,11 +501,15 @@ on an inherited OS replaces the previous board selection, without stacking it.
 The optional host transform takes =(package output-system)= and returns a recipe;
 it composes after the board's platform transform.
 
-The policy transforms the native candidate before checking its exact outputs.
-A hit preserves that candidate's whole dependency graph. On a miss, the same
-function transforms the selected native or cross recipe, and the mapper visits
-dependencies in their actual compilation context. All declared outputs must be
-local or substitutable. Decisions are
+For every package, mixed or not, the policy checks the untouched upstream recipe's
+exact outputs before applying the transform. A hit preserves that upstream recipe's
+whole dependency graph and never consults the transform or mixed package set, so an
+available substitute always wins. On a miss, the same function transforms the
+selected native or cross recipe, and the mapper visits dependencies in their actual
+compilation context. Mixed-package membership only decides native versus cross
+compilation on that miss; required fixes therefore apply only when the package is
+actually compiled. All declared outputs must
+be local or substitutable. Decisions are
 memoized for the invocation; query errors propagate. Checks use a separate daemon
 connection with daemon defaults, not command-specific substitute URL/options.
 

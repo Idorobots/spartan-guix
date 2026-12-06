@@ -53,11 +53,9 @@
                   (and (string=? "x86_64-linux" (bag-system bag))
                        (string=? target (bag-target bag)))))
               selected))
-     (test-assert (string-append runtime ": equal-platform packages stay native without queries")
+     (test-assert (string-append runtime ": equal-platform packages prefer upstream outputs and stay native")
        (parameterize ((%current-system runtime) (%current-target-system #f)
-                      (available? (lambda (p candidate system)
-                                    (error "unexpected substitute query"
-                                           (package-full-name p) system))))
+                      (available? (const #t)))
          (every (lambda (base)
                   (let ((bag (package->bag ((rewriter runtime runtime) base) runtime #f)))
                     (and (string=? runtime (bag-system bag)) (not (bag-target bag)))))

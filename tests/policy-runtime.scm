@@ -184,10 +184,10 @@
    (for-each
     (lambda (system policy)
     (test-equal (string-append system ": a " (package-name base)
-                                 " native hit uses the platform-transformed candidate")
+                                 " native hit keeps its upstream recipe")
         (with-store store
           (derivation-file-name
-           (package-derivation store (armhf-package-transform base system) system #:graft? #f)))
+           (package-derivation store base system #:graft? #f)))
         (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
           (with-store store
             (derivation-file-name
@@ -217,10 +217,10 @@
 
 (for-each
  (lambda (system policy)
-    (test-equal (string-append system ": a Pango native hit uses the transformed candidate")
+    (test-equal (string-append system ": a Pango native hit keeps its upstream recipe")
      (with-store store
         (derivation-file-name
-         (package-derivation store (aarch64-package-transform pango system) system #:graft? #f)))
+         (package-derivation store pango system #:graft? #f)))
      (parameterize (((@@ (spartan packages mixed) %native-outputs-available?) (const #t)))
        (with-store store
          (derivation-file-name
