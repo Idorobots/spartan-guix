@@ -15,8 +15,11 @@
              (spartan packages firmware)
              (spartan packages klipper)
              (spartan packages moonraker)
+             (spartan packages nut)
+             (spartan packages spartan-sensor-mesh)
              (spartan services klipper)
              (spartan services moonraker)
+             (spartan services spartan-sensor-mesh)
              (spartan system build-policy)
              (srfi srfi-1)
              (srfi srfi-64))
@@ -152,6 +155,30 @@
                                 "aarch64-linux" #f #:graft? #f)))
         (and (string=? "aarch64-linux" (bag-system bag))
              (not (bag-target bag)))))))
+
+(test-assert "Spartan Sensor Mesh keeps its agent and helper in the selected graph"
+  (let* ((base rpi2-barebones-os)
+         (os (with-build-policy
+              (operating-system
+                (inherit base)
+                (services
+                 (cons (service spartan-sensor-mesh-service-type
+                                (spartan-sensor-mesh-configuration (nut nut)))
+                       (operating-system-user-services base))))
+              (operating-system-build-policy base)))
+         (policy (operating-system-build-policy os))
+         (config
+          (service-value
+           (find (lambda (s)
+                   (eq? (service-kind s) spartan-sensor-mesh-service-type))
+                 (operating-system-user-services os)))))
+    (and (eq? (spartan-sensor-mesh-configuration-package config)
+              (build-policy-package policy spartan-sensor-mesh))
+         (not (eq? (spartan-sensor-mesh-configuration-package config)
+                   spartan-sensor-mesh))
+         (eq? (spartan-sensor-mesh-configuration-nut config)
+              (build-policy-package policy nut))
+         (not (eq? (spartan-sensor-mesh-configuration-nut config) nut)))))
 
 (define runner (test-runner-current))
 (test-end "policy-services")

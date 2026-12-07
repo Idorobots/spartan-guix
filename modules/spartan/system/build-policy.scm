@@ -189,6 +189,11 @@ Reapplying a policy replaces the old policy rather than composing board fixes."
        ((eq? (service-kind s) spartan-sensor-mesh-service-type)
         (service spartan-sensor-mesh-service-type
                  (spartan-sensor-mesh-configuration (inherit config)
+                   ;; Keep the service's own agent and its helper package in the
+                   ;; same selected graph; leaving the agent raw let the
+                   ;; generated Shepherd file mix selected and upstream objects.
+                   (package
+                    (rewrite (spartan-sensor-mesh-configuration-package config)))
                    (nut (and=> (spartan-sensor-mesh-configuration-nut config) rewrite)))))
        (else s))))
   ;; Registration is metadata-only: actual native derivations and substitute
