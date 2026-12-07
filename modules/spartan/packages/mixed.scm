@@ -378,11 +378,15 @@ it runs only after the original native-output check misses."
                                 (native-output-check fixed fixed system))
                            fixed
                            (let ((candidate (transform fixed destination)))
-                             (if (and (not target)
+                             (if (and (not (eq? candidate fixed))
+                                      (not target)
                                       (native-output-check candidate candidate
                                                            destination))
                                  ;; Exact native hit after the ordinary
-                                 ;; transform: stop policy traversal.
+                                 ;; transform: stop policy traversal.  When
+                                 ;; the transform is identity the original
+                                 ;; check already covered this recipe, so do
+                                 ;; not repeat its availability query.
                                  candidate
                                  (let ((selected (select-package base system target)))
                                    (if (eq? base selected)
@@ -447,15 +451,18 @@ it runs only after the original native-output check misses."
                                   #:valid? valid? #:substitutes substitutes)
        ;; A native output embeds its original propagated paths.  A routed
        ;; candidate must match them exactly or the resulting profile diverges.
-       (parameterize ((%current-system system)
-                      (%current-target-system #f)
-                      (%active-package-mapper #f)
-                      (%graft? #f))
-         (string=?
-          (derivation-file-name
-           (package-derivation store package system #:graft? #f))
-          (derivation-file-name
-           (package-derivation store candidate system #:graft? #f))))))
+       ;; When the candidate is the same recipe the equality is trivial; avoid
+       ;; deriving it twice for every native check.
+       (or (eq? package candidate)
+           (parameterize ((%current-system system)
+                          (%current-target-system #f)
+                          (%active-package-mapper #f)
+                          (%graft? #f))
+             (string=?
+              (derivation-file-name
+               (package-derivation store package system #:graft? #f))
+              (derivation-file-name
+               (package-derivation store candidate system #:graft? #f)))))))
 
 (define (default-native-output-check package candidate system)
   (with-store store
@@ -649,9 +656,12 @@ same-platform request.  Preserve output paths without copying."
                (cons destination 'native-original))
               ;; A miss may still be repaired by the ordinary transform and
               ;; then matched to an available substitute; check this before
-              ;; choosing cross compilation.
-              ((let ((corrected (corrected-for destination)))
-                 (native-output-check corrected corrected destination))
+              ;; choosing cross compilation.  An identity transform changes no
+              ;; output path, so reuse the negative lookup above.
+              ((let* ((exact (exact-for destination))
+                      (corrected (corrected-for destination)))
+                 (and (not (eq? corrected exact))
+                      (native-output-check corrected corrected destination)))
                (cons destination 'native-corrected))
              (else (cons fallback-system 'cross))))))
 
