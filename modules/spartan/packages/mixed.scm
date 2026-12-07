@@ -68,27 +68,34 @@ No packages or platform fixes are selected by default."
                  selected))))
 
        (define (rewrite-package p)
+         ;; Native-original-first.  This rewriter now runs only during
+         ;; lowering (from SELECT-PACKAGE), so checking availability here is
+         ;; safe.  A cached native recipe must stop traversal before any input
+         ;; or propagated reference is rewritten.
          (let* ((p (or (assq-ref replacements p) p))
-                (original-inputs (package-inputs p))
-                (propagated (package-propagated-inputs p))
-                (original-replacement (package-replacement p)))
-           (if (and (equal? original-inputs (map rewrite-input original-inputs))
-                    (equal? propagated (map rewrite-input propagated))
-                    (eq? original-replacement
-                         (and original-replacement (rewrite original-replacement))))
-               p
-               (package
-                 (inherit p)
-                 (location (package-location p))
-                 ;; Retain context-sensitive upstream inputs until lowering.
-                 (inputs (map rewrite-input (package-inputs p)))
-                 (native-inputs
-                  (if (%current-target-system)
-                      (package-native-inputs p)
-                      (map rewrite-native-input (package-native-inputs p))))
-                 (propagated-inputs
-                  (map rewrite-input (package-propagated-inputs p)))
-                 (replacement (and=> (package-replacement p) rewrite))))))
+                (fixed (forced-package-transform p runtime-system)))
+           (if (native-output-check fixed fixed runtime-system)
+               fixed
+               (let* ((original-inputs (package-inputs p))
+                      (propagated (package-propagated-inputs p))
+                      (original-replacement (package-replacement p)))
+                 (if (and (equal? original-inputs (map rewrite-input original-inputs))
+                          (equal? propagated (map rewrite-input propagated))
+                          (eq? original-replacement
+                               (and original-replacement (rewrite original-replacement))))
+                     p
+                     (package
+                       (inherit p)
+                       (location (package-location p))
+                       ;; Retain context-sensitive upstream inputs until lowering.
+                       (inputs (map rewrite-input (package-inputs p)))
+                       (native-inputs
+                        (if (%current-target-system)
+                            (package-native-inputs p)
+                            (map rewrite-native-input (package-native-inputs p))))
+                       (propagated-inputs
+                        (map rewrite-input (package-propagated-inputs p)))
+                       (replacement (and=> (package-replacement p) rewrite))))))))
 
        (lambda (package)
          (parameterize ((%current-system runtime-system) (%current-target-system #f))
@@ -367,14 +374,20 @@ it runs only after the original native-output check misses."
                     ;; outputs.  Keep bootstrap variants and routed inputs intact.
                     (let* ((destination (gnu-triplet->nix-system (or target system)))
                            (fixed (forced-package-transform base destination)))
-                      (if (and (not target)
-                               (native-output-check fixed fixed system))
-                          fixed
-                          (let ((candidate (transform fixed destination)))
-                            (let ((selected (select-package base system target)))
-                              (if (eq? base selected)
-                                  (map-inputs candidate)
-                                  (rewrite selected))))))))))
+                       (if (and (not target)
+                                (native-output-check fixed fixed system))
+                           fixed
+                           (let ((candidate (transform fixed destination)))
+                             (if (and (not target)
+                                      (native-output-check candidate candidate
+                                                           destination))
+                                 ;; Exact native hit after the ordinary
+                                 ;; transform: stop policy traversal.
+                                 candidate
+                                 (let ((selected (select-package base system target)))
+                                   (if (eq? base selected)
+                                       (map-inputs candidate)
+                                       (rewrite selected)))))))))))
              (define selected
                (if adapter
                    ;; Keep the original candidate outside the fallback adapter.
@@ -618,22 +631,40 @@ same-platform request.  Preserve output paths without copying."
                 (location (package-location fixed))
                 (replacement (package-replacement fixed))
                 (propagated-inputs (route-inputs (package-propagated-inputs fixed))))))))
+       (define corrected-for
+         (memoize
+          (lambda (destination)
+            ;; Ordinary transform of the exact recipe, before dependency
+            ;; routing.  A native hit on this form must stop traversal.
+            (package-transform (exact-for destination) destination))))
        (define selection-for
          (memoize
           (lambda (destination)
             (cond
              ;; Same-platform requests compile; no output query is needed.
-             ((string=? fallback-system destination) (cons destination #f))
+             ((string=? fallback-system destination) (cons destination 'same-platform))
               ;; Check the exact recipe after required fixes, before routing.
               ((let ((exact (exact-for destination)))
                  (native-output-check exact exact destination))
-               (cons destination #t))
-             (else (cons fallback-system #f))))))
+               (cons destination 'native-original))
+              ;; A miss may still be repaired by the ordinary transform and
+              ;; then matched to an available substitute; check this before
+              ;; choosing cross compilation.
+              ((let ((corrected (corrected-for destination)))
+                 (native-output-check corrected corrected destination))
+               (cons destination 'native-corrected))
+             (else (cons fallback-system 'cross))))))
 
        (define (recipe-for destination)
-         (if (cdr (selection-for destination))
-             (native-for destination)
-             (fallback (package-transform (candidate-for destination) destination))))
+         (case (cdr (selection-for destination))
+           ((native-original) (native-for destination))
+           ((native-corrected)
+            ;; Exact native hit on the corrected recipe: retain its dependency
+            ;; graph and do not route it through the fallback mapper.
+            (corrected-for destination))
+           (else
+            (fallback (package-transform (candidate-for destination)
+                                         destination)))))
 
         (define* (lower name #:key system target #:allow-other-keys)
           (let* ((destination (gnu-triplet->nix-system (or target system)))

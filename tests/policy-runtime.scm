@@ -32,8 +32,13 @@
 (test-begin "policy-runtime")
 
 (define (a53-flags? p system)
+  ;; The refactored selector applies forced fixes at lowering time, so inspect
+  ;; the effective bag rather than the constructor's inherited arguments.
   (parameterize ((%current-system system) (%current-target-system #f))
-    (string-contains (object->string (package-arguments p)) "--fix-cortex-a53-843419")))
+    (string-contains
+     (object->string
+      (bag-arguments (package->bag p system #f #:graft? #f)))
+     "--fix-cortex-a53-843419")))
 
 (for-each
  (lambda (transform system cortex?)

@@ -284,7 +284,25 @@
                   (string=? (derivation-file-name selected) (derivation-file-name expected))))))))
    '(#t #f))
 
-  (test-assert "hidden dependencies check upstream recipes before transforming on a miss"
+  (test-assert "a corrected native repair is used before cross compilation"
+    (let* ((base (fixture "repaired-mixed-root"))
+           (corrected (package (inherit base) (version "repaired")))
+           (policy
+            (make-build-policy
+             #:system "armhf-linux" #:build-system "x86_64-linux"
+             #:mixed-packages (list base)
+             #:package-transform
+             (lambda (p system) (if (eq? p base) corrected p)))))
+      (parameterize ((available? (lambda (p candidate system)
+                                  ;; The original is unavailable; its ordinary
+                                  ;; repair has a usable native substitute.
+                                  (eq? p corrected))))
+        (string=?
+         (derivation-file-name
+          (drv (build-policy-package policy base) "armhf-linux"))
+         (derivation-file-name (drv corrected "armhf-linux"))))))
+
+  (test-assert "hidden dependencies check upstream then the corrected recipe on a miss"
     (let* ((child (fixture "required-hidden-child"))
            (fixed (package (inherit child) (version "2")))
            (base (package (inherit (fixture "required-hidden-parent"))
@@ -297,7 +315,7 @@
       (parameterize ((available? (lambda (p candidate system)
                                   (set! queries (cons p queries)) (eq? p fixed))))
         (let ((selected (drv (build-policy-package policy base) "armhf-linux")))
-          (and (memq child queries) (not (memq fixed queries))
+          (and (memq child queries) (memq fixed queries)
                (member (derivation-file-name (drv fixed "armhf-linux"))
                        (map derivation-input-path (derivation-inputs selected))))))))
 
@@ -374,6 +392,31 @@
               (and (string=? (derivation-file-name (drv base "x86_64-linux"))
                              (derivation-file-name (drv p "x86_64-linux")))
                    (null? calls) (equal? queries '("hit-parent")))))))))
+
+  (test-assert "a cached parent is checked before its declared mixed child is rewritten"
+    ;; Regression model for the PulseAudio drift: a cache-hit parent must stop
+    ;; policy traversal, so its declared input is neither queried nor
+    ;; transformed into a different native recipe.
+    (let* ((child (fixture "cached-parent-child"))
+           (base (fixture "cached-parent" (list child)))
+           (transformed '())
+           (queries '())
+           (policy
+            (make-build-policy
+             #:system "aarch64-linux" #:build-system "x86_64-linux"
+             #:mixed-packages (list child)
+             #:package-transform
+             (lambda (p system)
+               (set! transformed (cons (package-name p) transformed))
+               (if (eq? p child) (package (inherit p) (version "drifted")) p)))))
+      (parameterize ((available? (lambda (p candidate system)
+                                   (set! queries (cons (package-name p) queries))
+                                   (eq? p base))))
+        (let ((selected (build-policy-package policy base)))
+          (and (string=? (derivation-file-name (drv base "aarch64-linux"))
+                         (derivation-file-name (drv selected "aarch64-linux")))
+               (equal? queries '("cached-parent"))
+               (null? transformed))))))
 
   (test-assert "OS policy lowering does not reuse a cached unselected service reference"
     (let* ((child (fixture "cached-os-service-child"))

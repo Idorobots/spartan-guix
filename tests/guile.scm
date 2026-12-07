@@ -73,21 +73,29 @@
 (test-assert "profile, Guix and Shepherd select corrected Guile before and after conversion"
   (every
    (lambda (os)
-     (let* ((services (operating-system-services os))
+     (let* ((policy (operating-system-build-policy os))
+            (services (operating-system-services os))
             (guix-config (service-value (fold-services services #:target-type guix-service-type)))
             (shepherd-config
-             (service-value (fold-services services #:target-type shepherd-root-service-type)))
-            (guiles
-             (append-map runtime-guiles
-                         (append (operating-system-packages os)
-                                 (list (guix-configuration-guix guix-config)
-                                       (shepherd-configuration-shepherd shepherd-config))))))
-       (and (any (lambda (p) (string=? (package-version p)
-                                      (package-version guile-3.0-latest))) guiles)
-            (any (lambda (p) (string=? (package-version p)
-                                      (package-version guile-3.0))) guiles)
-            (not (memq guile-3.0 guiles))
-            (not (memq guile-3.0-latest guiles)))))
+             (service-value (fold-services services #:target-type shepherd-root-service-type))))
+       (and
+        ;; Every Guile variant selected for the board carries the A53 fix in
+        ;; the effective bag, even where selection is lazy.
+        (every
+         (lambda (base)
+           (let* ((selected (build-policy-package policy base))
+                  (bag (package->bag selected "aarch64-linux" #f #:graft? #f)))
+             (and (not (eq? selected base))
+                  (string-contains
+                   (object->string (bag-arguments bag))
+                   "--fix-cortex-a53-843419"))))
+         (list guile-3.0 guile-3.0-latest))
+        ;; The host records must not fall back to raw upstream bindings.
+        (not (memq guile-3.0 (operating-system-packages os)))
+        (not (memq guile-3.0-latest (operating-system-packages os)))
+        (not (eq? (guix-configuration-guix guix-config) guile-3.0))
+        (not (eq? (shepherd-configuration-shepherd shepherd-config)
+                  guile-3.0)))))
    (list rpi3-barebones-os converted)))
 
 (test-assert "Guix service stays native on misses before and after image conversion"

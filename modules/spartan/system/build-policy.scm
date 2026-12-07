@@ -99,11 +99,11 @@ respect the package's effective output system."
               selected)
             (%make-build-policy
              system build-system
-             ;; RUNTIME returns an exact upstream package when its outputs are
-             ;; available, otherwise it routes the miss-based mixed recipe (so
-             ;; record inputs agree with the bag).  The native-first mapper then
-             ;; checks the exact upstream recipe before lowering either one.
-             (memoize (lambda (p) (remember p (rewrite (runtime p)))))
+             ;; Native-first ordering is decided lazily when a selected recipe
+             ;; is lowered.  Feeding the untouched original to the mapper lets
+             ;; an exact native hit cut off all dependency rewriting; the mixed
+             ;; rewriter is only consulted from SELECT-PACKAGE on a miss.
+             (memoize (lambda (p) (remember p (rewrite p))))
              (memoize (lambda (p) (remember p (rewrite p))))
              owns? prepare)))))))
 
