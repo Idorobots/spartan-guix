@@ -25,6 +25,8 @@
              (guix store)
              (guix utils)
              (spartan packages build-fixes)
+             (spartan packages moonraker)
+             (spartan packages moonraker-provider-shepherd)
              (spartan system build-policy)
              (srfi srfi-1)
              (srfi srfi-64))
@@ -279,6 +281,26 @@
         (string=? expected
                   (derivation-file-name
                    (package-derivation store linux-pam "armhf-linux" #:graft? #f)))))))
+
+(test-assert "Pi 3 Moonraker's patch invocation retains the provider patch filename"
+  (with-store store
+    (define (lower p)
+      (run-with-store store
+        ((@@ (spartan system build-policy) call-with-build-policy) %rpi3-build-policy
+         (lambda () (lower-object p "aarch64-linux" #:target #f)))))
+    (parameterize ((%graft? #f))
+      (let* ((drv (lower moonraker))
+             (provider (lower moonraker-provider-shepherd))
+             (patch (string-append
+                     (derivation->output-path provider)
+                     "/share/moonraker-provider-shepherd/patches/moonraker-0.11.0-shepherd.patch"))
+             (expected `(invoke "patch" "--batch" "--fuzz=0" "-p1" "-i" ,patch)))
+        (let contains? ((expression
+                         (call-with-input-file
+                             (last (derivation-builder-arguments drv)) read)))
+          (or (equal? expected expression)
+              (and (pair? expression)
+                   (or (contains? (car expression)) (contains? (cdr expression))))))))))
 
 (define runner (test-runner-current))
 (test-end "policy-runtime")

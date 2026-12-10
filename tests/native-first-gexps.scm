@@ -17,6 +17,17 @@
     (home-page "https://example.org") (synopsis "Gexp routing fixture")
     (description "Derivation-only native-first gexp routing fixture.") (license #f)))
 
+;; Dependency membership alone cannot detect an expander dropping a suffix or
+;; choosing the wrong output.  Inspect the exact values embedded in the builder.
+(define (builder-expression drv)
+  (call-with-input-file (last (derivation-builder-arguments drv)) read))
+
+(define (contains-expression? value expression)
+  (or (equal? value expression)
+      (and (pair? expression)
+           (or (contains-expression? value (car expression))
+               (contains-expression? value (cdr expression))))))
+
 ;; Like GNU/TeX Live, retain SOURCE as a keyword argument and only turn it into
 ;; a gexp reference during the bag's build step, after the mapper has run.
 (define source-argument-build-system
@@ -42,7 +53,8 @@
       (lambda (child-hit?)
         (let* ((suffix (string-append (if cross? "cross" "native")
                                       (if child-hit? "-hit" "-miss")))
-               (child (fixture (string-append "hidden-child-" suffix)))
+               (child (package (inherit (fixture (string-append "hidden-child-" suffix)))
+                        (outputs '("out" "data"))))
                (fixed (package (inherit child)
                         (name (string-append "fixed-" (package-name child)))))
                (parent (package
@@ -50,7 +62,12 @@
                          ;; Neither reference occurs in the declared input lists.
                          (arguments
                           (list #:builder
-                                #~(begin #$(file-append child "/payload")
+                                #~(begin #$(file-append child "/share" "/payload.patch")
+                                         #+(file-append child "/bin" "/tool")
+                                         #$(gexp-input
+                                            (file-append child "/share" "/alternate.patch")
+                                            "data")
+                                         #$child
                                          #+child (mkdir #$output)))))))
           (parameterize ((available? (lambda (p candidate system)
                                        (and child-hit? (eq? p fixed)))))
@@ -74,11 +91,28 @@
                                     (package-cross-derivation store fixed
                                                               "arm-linux-gnueabihf"
                                                               "x86_64-linux" #:graft? #f)
-                                    native)))
+                                    native))
+                       (expression (builder-expression drv)))
                   (test-assert (string-append suffix ": hidden runtime reference is routed")
                     (member (derivation-file-name runtime) inputs))
                   (test-assert (string-append suffix ": native reference uses its own context")
-                    (member (derivation-file-name native) inputs))))))))
+                    (member (derivation-file-name native) inputs))
+                  (test-assert (string-append suffix ": runtime file-append retains every suffix")
+                    (contains-expression?
+                     (string-append (derivation->output-path runtime) "/share/payload.patch")
+                     expression))
+                  (test-assert (string-append suffix ": native file-append retains every suffix")
+                    (contains-expression?
+                     (string-append (derivation->output-path native) "/bin/tool")
+                     expression))
+                  (test-assert (string-append suffix ": an explicit output retains its suffix")
+                    (contains-expression?
+                     (string-append (derivation->output-path runtime "data")
+                                    "/share/alternate.patch")
+                     expression))
+                  (test-assert (string-append suffix ": ordinary package references still expand")
+                    (and (contains-expression? (derivation->output-path runtime) expression)
+                         (contains-expression? (derivation->output-path native) expression)))))))))
       '(#f #t)))
    '(#f #t))
 
@@ -109,6 +143,10 @@
                (test-assert (string-append suffix ": fallback ignores original lowering cache entries")
                  (member (derivation-file-name expected)
                          (map derivation-input-path (derivation-inputs selected))))
+               (test-assert (string-append suffix ": cached references retain their suffix")
+                 (contains-expression?
+                  (string-append (derivation->output-path expected) "/payload")
+                  (builder-expression selected)))
                (test-equal (string-append suffix ": original lowering ignores fallback cache entries")
                  (derivation-file-name upstream) (derivation-file-name ordinary))))))))
    '(#t #f))
@@ -164,6 +202,11 @@
                                                (derivation-input-path input)))
                              (derivation-inputs selected))))
                  (and generated
+                      (contains-expression?
+                       (string-append
+                        (derivation->output-path (read-derivation-from-file expected))
+                        "/payload")
+                       (builder-expression (derivation-input-derivation generated)))
                       (member expected
                               (map derivation-input-path
                                    (derivation-inputs (derivation-input-derivation generated))))))))))))

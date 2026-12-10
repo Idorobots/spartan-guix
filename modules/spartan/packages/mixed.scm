@@ -202,7 +202,17 @@ No packages or platform fixes are selected by default."
     (with-package-mapper (fallback-input-mapper input)
       (lambda ()
         (lower-object (fallback-input-object input) system #:target target))))
-  expander => (@@ (guix gexp) default-expander))
+  ;; Lowering a file-append returns its base derivation; only its expander adds
+  ;; the suffix.  Preserve that expander (and gexp-input's output selection)
+  ;; rather than expanding every wrapped object to its default output path.
+  expander =>
+  (lambda (input lowered output)
+    (let* ((object (fallback-input-object input))
+           (expand (or ((@@ (guix gexp) lookup-expander) object)
+                       (and (struct? lowered)
+                            ((@@ (guix gexp) lookup-expander) lowered))
+                       (@@ (guix gexp) default-expander))))
+      (expand object lowered output))))
 
 (define (map-compilation-package transform package)
   "Apply TRANSFORM to PACKAGE's recipe, retaining any compilation adapters."
