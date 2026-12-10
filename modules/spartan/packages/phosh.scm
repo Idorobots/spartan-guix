@@ -15,6 +15,7 @@
   #:use-module (gnu packages glib)
   #:use-module (gnu packages gnome)
   #:use-module (gnu packages gtk)
+  #:use-module (gnu packages hunspell)
   #:use-module (gnu packages linux)
   #:use-module (gnu packages pciutils)
   #:use-module (gnu packages pkg-config)
@@ -28,6 +29,7 @@
   #:use-module (guix build-system meson)
   #:use-module (guix build-system copy)
   #:use-module (guix build-system gnu)
+  #:use-module (guix build-system trivial)
   #:use-module (guix download)
   #:use-module (guix gexp)
   #:use-module (guix git-download)
@@ -35,8 +37,8 @@
   #:use-module (guix packages)
   #:use-module (guix utils)
   #:use-module (spartan packages mobile-broadband)
-  #:export (phosh phoc phosh-session-manager qrcodegen
-            gmobile-next feedbackd-next polkit-next))
+  #:export (phosh phosh-locked phosh-osk-stevia phoc phosh-session-manager qrcodegen
+            phosh-keyboard-launcher gmobile-next feedbackd-next polkit-next))
 
 (define qrcodegen
   (package
@@ -217,6 +219,25 @@ Phosh runtime dependency, independent of the headless PinePhone system.")
     (file-name "wlroots-for-phoc-checkout")
     (sha256 (base32 "15jizs8487pq8mi06rn2jvwds5734dnjnh4yvg8sz9yqzjd35mjm"))))
 
+(define phoc-mutter-schemas
+  ;; Phoc reads Mutter keybindings when a virtual keyboard connects.  Select
+  ;; only architecture-independent schema data, not another compositor.
+  (package
+    (name "phoc-mutter-schemas")
+    (version (package-version mutter))
+    (source #f)
+    (build-system copy-build-system)
+    (arguments
+     (list #:install-plan
+           #~'((#+(file-append mutter "/share/glib-2.0/schemas")
+                "share/glib-2.0/schemas"))
+           #:phases #~(modify-phases %standard-phases (delete 'unpack))))
+    (home-page (package-home-page mutter))
+    (synopsis "Mutter keybinding schemas used by Phoc")
+    (description "This package supplies the Mutter GSettings schemas read by
+Phoc when processing keyboard input.")
+    (license (package-license mutter))))
+
 (define phoc
   (package
     (name "phoc")
@@ -258,7 +279,7 @@ Phosh runtime dependency, independent of the headless PinePhone system.")
      (list gettext-minimal `(,glib "bin") gobject-introspection
            hwdata pkg-config python wayland-protocols))
     (inputs
-     (list elogind gmobile-next gnome-desktop gsettings-desktop-schemas
+     (list elogind gmobile-next gnome-desktop gsettings-desktop-schemas phoc-mutter-schemas
            libdisplay-info libliftoff libdrm libinput libseat libxkbcommon
            mesa pixman wayland xcb-util-renderutil xcb-util-wm))
     (synopsis "Wayland compositor for mobile phones")
@@ -266,6 +287,59 @@ Phosh runtime dependency, independent of the headless PinePhone system.")
      "Phoc is a wlroots-based Wayland compositor for mobile phones, used by
 the Phosh shell.  It supports hardware-accelerated GLES2 rendering.")
     (home-page "https://gitlab.gnome.org/World/Phosh/phoc")
+    (license license:gpl3+)))
+
+(define phosh-osk-stevia
+  (package
+    (name "phosh-osk-stevia")
+    (version "0.58.0")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://gitlab.gnome.org/World/Phosh/stevia/-/archive/v"
+                           version "/stevia-v" version ".tar.gz"))
+       (sha256 (base32 "0kg3vxyrdfn4j9r8j55c9vxz1wjwjnkk3wcghzs2rzxvkfp20qdq"))))
+    (build-system meson-build-system)
+    (arguments
+     (list
+      #:glib-or-gtk? #t
+      #:configure-flags #~(list "--wrap-mode=nodownload" "-Dman=false" "-Dgtk_doc=false")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'find-completion-dictionary
+            (lambda _
+              (substitute* "src/completers/meson.build"
+                (("datadir / 'hunspell'")
+                 (string-append "'" #$(file-append hunspell-dict-en-us "/share/hunspell") "'")))))
+          (add-before 'check 'prepare-test-environment
+            (lambda _
+              (setenv "HOME" (getcwd))
+              (setenv "XDG_RUNTIME_DIR" (string-append (getcwd) "/test-runtime"))
+              (mkdir (getenv "XDG_RUNTIME_DIR") #o700)))
+          (replace 'check
+            (lambda* (#:key tests? test-options #:allow-other-keys)
+              (when tests?
+                (apply invoke "dbus-run-session" "--" "xvfb-run" "-a"
+                       "meson" "test" "--print-errorlogs" test-options))))
+          (add-after 'glib-or-gtk-wrap 'wrap-pixbuf-loaders
+            (lambda _
+              (wrap-program (string-append #$output "/bin/phosh-osk-stevia")
+                `("GDK_PIXBUF_MODULE_FILE" =
+                  (,(string-append #$output "/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache")))))))))
+    (native-inputs
+     (list desktop-file-utils gettext-minimal `(,glib "bin") pkg-config
+           wayland-protocols xvfb-run-for-tests))
+    (inputs
+     (list adwaita-icon-theme hicolor-icon-theme librsvg
+           dbus dconf elogind feedbackd-next gmobile-next gnome-desktop
+           gsettings-desktop-schemas gtk+ hunspell hunspell-dict-en-us json-glib
+           libhandy libxkbcommon wayland))
+    (home-page "https://gitlab.gnome.org/World/Phosh/stevia")
+    (synopsis "On-screen keyboard integrated with Phosh")
+    (description
+     "Stevia provides Phosh's OSK D-Bus interface, touch keyboard layouts and
+hardware-keyboard detection.  Automatic activation can be suppressed while
+retaining manual activation through the shell or D-Bus.")
     (license license:gpl3+)))
 
 (define gvc-source
@@ -374,3 +448,58 @@ with a lock screen, notifications and adaptive application support.  It runs
 on the Phoc compositor.  Install a session service separately to start it.")
     (home-page "https://gitlab.gnome.org/World/Phosh/phosh")
     (license license:gpl3+)))
+
+(define phosh-keyboard-launcher
+  (let ((command
+         (program-file
+          "phosh-show-keyboard"
+          #~(begin
+              ;; Let the overview fold and restore the application's input focus.
+              (usleep 300000)
+              (execl (string-append #$glib:bin "/bin/gdbus") "gdbus" "call" "--session"
+                     "--dest" "sm.puri.OSK0" "--object-path" "/sm/puri/OSK0"
+                     "--method" "sm.puri.OSK0.SetVisible" "true")))))
+    (package
+      (name "phosh-keyboard-launcher")
+      (version "1.0")
+      (source #f)
+      (build-system trivial-build-system)
+      (arguments
+       (list
+        #:builder
+        #~(begin
+            (mkdir #$output)
+            (mkdir (string-append #$output "/bin"))
+            (symlink #$command (string-append #$output "/bin/phosh-show-keyboard"))
+            (mkdir (string-append #$output "/share"))
+            (mkdir (string-append #$output "/share/applications"))
+            (call-with-output-file
+                (string-append #$output "/share/applications/mobi.phosh.Keyboard.desktop")
+              (lambda (port)
+                (display (string-append
+                          "[Desktop Entry]\nType=Application\nName=Keyboard\n"
+                          "Icon=input-keyboard-symbolic\nExec=" #$command
+                          "\nTerminal=false\nStartupNotify=false\n"
+                          "Categories=Utility;Accessibility;\n"
+                          "X-Purism-FormFactor=Workstation;Mobile;\n") port))))))
+      (home-page "https://gitlab.gnome.org/World/Phosh/phosh")
+      (synopsis "Manually reveal Phosh's on-screen keyboard")
+      (description "This desktop launcher shows the session's OSK via Phosh's
+D-Bus interface, including when a physical keyboard suppresses automatic activation.")
+      (license license:gpl3+))))
+
+(define phosh-locked
+  ;; Put --locked on the shell itself, not phosh-session (which does not forward
+  ;; arguments).  GNOME Session also uses this entry when restarting the shell.
+  (package
+    (inherit phosh)
+    (name "phosh-locked")
+    (arguments
+     (substitute-keyword-arguments (package-arguments phosh)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'install 'require-locked-startup
+              (lambda _
+                (substitute* (string-append #$output
+                                            "/share/applications/mobi.phosh.Shell.desktop")
+                  (("/libexec/phosh\n") "/libexec/phosh --locked\n"))))))))))

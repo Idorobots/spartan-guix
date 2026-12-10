@@ -275,6 +275,36 @@ set a password.  GPU rendering is selected normally; the reference VM's forced
 =WLR_RENDERER=pixman= is not applied.  The session does not require an on-screen
 keyboard daemon; the physical keyboard remains usable.
 
+For a password-locked phone session that starts as an existing host account:
+
+#+begin_src scheme
+(with-phosh host-os
+            #:autologin-user "pinephone"
+            #:locked? #t
+            #:on-screen-keyboard? #t
+            #:call-audio? #t
+            #:dconf-profile "pinephone")
+#+end_src
+
+=#:locked?= selects =phosh-locked=, whose shell desktop entry always passes
+=--locked=, including shell restarts.  With =#:autologin-user=, both greetd's
+initial and default sessions launch that user's locked session.  The helper
+checks that the account exists and installs a =phosh= PAM service that rejects
+empty passwords.  Phosh authenticates the account password with its lockscreen.
+
+=#:on-screen-keyboard?= installs Stevia (=phosh-osk-stevia=), its session
+autostart entry and the =mobi.phosh.Keyboard.desktop= manual launcher.  Configure
+=org.gnome.desktop.a11y.applications screen-keyboard-enabled=true= and
+=mobi.phosh.osk ignore-hw-keyboards=false= in the host's Dconf profile to keep
+manual activation available while suppressing automatic activation with the
+keyboard case attached.  Pin the Keyboard launcher in the host's favorites.
+Phoc includes the Mutter keybinding schemas required by virtual keyboards.
+
+=#:dconf-profile= selects a host-provided Dconf profile without writing user
+settings at login.  =#:call-audio?= adds =callaudiod= to the private audio
+Shepherd, ordered after PipeWire's PulseAudio server and WirePlumber and stopped
+with the session.  End-to-end call audio still requires on-device validation.
+
 ** PipeWire audio
 
 =with-phosh= supplies PipeWire, WirePlumber and the =pipewire-pulse=
@@ -381,6 +411,7 @@ make check
 make check-image-pinephone check-pinephone-kernel check-pinephone-bootstrap check-pinephone-packages
 make check-phosh                 # Native headless shell and audio session checks
 make check-phosh-audio           # Audio startup, ALSA playback and logout alone
+make check-phosh-phone           # Locked startup and manual Stevia show/hide
 make check-phone-apps            # Build the three optional applications
 make check-pinephone-efs-recovery # Verify the local archive and installed images
 make check-pinephone-stock-firmware # Fetch and verify the stock recovery images

@@ -5,6 +5,7 @@
              (gnu packages glib)
              (gnu packages linux)
              (gnu packages pulseaudio)
+             (gnu packages telephony)
              (gnu services sound)
              (guix gexp)
              (spartan packages phosh)
@@ -49,7 +50,21 @@
                (when (zero? remaining) (error "PipeWire PulseAudio server did not start"))
                (sleep 1)
                (wait (- remaining 1))))
-           (run #$(file-append pipewire "/bin/pw-cli") "info" "0")
+            (run #$(file-append pipewire "/bin/pw-cli") "info" "0")
+            (when (equal? "1" (getenv "PHOSH_CHECK_CALL_AUDIO"))
+              (let wait ((remaining 20))
+                (let* ((port (open-pipe* OPEN_READ (string-append #$glib:bin "/bin/gdbus")
+                                         "call" "--session" "--dest" "org.freedesktop.DBus"
+                                         "--object-path" "/org/freedesktop/DBus"
+                                         "--method" "org.freedesktop.DBus.NameHasOwner"
+                                         "org.mobian_project.CallAudio"))
+                       (text (get-string-all port))
+                       (status (close-pipe port)))
+                  (unless (and (zero? status) (string-contains text "true"))
+                    (when (zero? remaining) (error "Supervised callaudiod did not start"))
+                    (sleep 1)
+                    (wait (- remaining 1)))))
+              (run #$(file-append libcallaudio "/bin/callaudiocli") "--status"))
            (let* ((port (open-pipe* OPEN_READ #$(file-append wireplumber "/bin/wpctl") "status"))
                   (text (get-string-all port))
                   (status (close-pipe port)))
@@ -78,6 +93,11 @@
   (phosh-session
    #:package (file-union "phosh-audio-test-launcher" `(("bin/phosh-session" ,check)))))
 
+(define phone-launcher
+  (phosh-session
+   #:package (file-union "phosh-audio-test-launcher" `(("bin/phosh-session" ,check)))
+   #:call-audio? #t))
+
 (computed-file
  "phosh-audio-check"
  #~(begin
@@ -100,7 +120,8 @@
       ;; Re-login must work in the same runtime directory, with no stale socket
       ;; or readiness marker mistaken for an already-running supervisor.
       (for-each
-       (lambda (login)
+        (lambda (login)
+          (setenv "PHOSH_CHECK_CALL_AUDIO" (if (eq? login 'second) "1" "0"))
          (unsetenv "PULSE_CLIENTCONFIG")
          (unless (zero? (apply system* #$(file-append coreutils "/bin/timeout")
                               "--kill-after=3" "60"
@@ -109,7 +130,8 @@
                                (if (eq? login 'first)
                                    (list #$(file-append dbus "/bin/dbus-run-session") "--")
                                    '())
-                               (list #$(file-append phoc "/bin/phoc") "-E" #$launcher))))
+                                (list #$(file-append phoc "/bin/phoc") "-E"
+                                      (if (eq? login 'second) #$phone-launcher #$launcher)))))
            (error "Phosh audio session check failed" login))
          (setenv "PULSE_CLIENTCONFIG"
                  #$(file-append (@@ (spartan services phosh) %phosh-audio-configuration)
@@ -119,4 +141,4 @@
            (error "Audio server survived session logout" login)))
        '(first second))
      (call-with-output-file (string-append #$output "/result")
-       (lambda (port) (display "Phosh PipeWire startup, ALSA playback and logout passed.\n" port)))))
+        (lambda (port) (display "Phosh PipeWire/callaudiod startup, ALSA playback and logout passed.\n" port)))))

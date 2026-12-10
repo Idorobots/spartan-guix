@@ -14,6 +14,8 @@
   #:use-module (gnu services shepherd)
   #:use-module (gnu services sound)
   #:use-module (gnu system)
+  #:use-module (gnu system pam)
+  #:use-module (gnu system shadow)
   #:use-module ((gnu packages admin) #:select (shepherd-for-home))
   #:use-module (gnu packages bash)
   #:use-module (gnu packages fonts)
@@ -21,6 +23,7 @@
   #:use-module (gnu packages gnome)
   #:use-module (gnu packages glib)
   #:use-module (gnu packages linux)
+  #:use-module ((gnu packages telephony) #:select (libcallaudio))
   #:use-module (guix gexp)
   #:use-module (spartan packages mobile-broadband)
   #:use-module (spartan packages phosh)
@@ -36,13 +39,20 @@
               (list #$(file-append package (string-append "/bin/" (symbol->string name))))))
     (stop #~(make-kill-destructor))))
 
-(define %phosh-audio-shepherd-configuration
+(define* (phosh-audio-shepherd-configuration #:optional (call-audio? #f))
   ;; A private user Shepherd owns these processes, including failure recovery
   ;; and ordered shutdown.  GNOME's unregistered autostart apps survive logout.
-  (let ((files (map shepherd-service-file
-                    (list (audio-service 'pipewire pipewire '())
-                          (audio-service 'wireplumber wireplumber '(pipewire))
-                          (audio-service 'pipewire-pulse pipewire '(pipewire))))))
+  (let* ((names (append '(pipewire wireplumber pipewire-pulse)
+                        (if call-audio? '(callaudiod) '())))
+         (files (map shepherd-service-file
+                     (append
+                      (list (audio-service 'pipewire pipewire '())
+                            (audio-service 'wireplumber wireplumber '(pipewire))
+                            (audio-service 'pipewire-pulse pipewire '(pipewire)))
+                      (if call-audio?
+                          (list (audio-service 'callaudiod libcallaudio
+                                               '(pipewire-pulse wireplumber)))
+                          '())))))
     (scheme-file
      "phosh-audio.scm"
      #~(begin
@@ -51,10 +61,13 @@
          (for-each (lambda (name)
                      (unless (start-service (lookup-service name))
                        (error "Could not start Phosh audio" name)))
-                   '(pipewire wireplumber pipewire-pulse))
+                   '#$names)
          (call-with-output-file
              (string-append (getenv "XDG_RUNTIME_DIR") "/phosh-audio/ready")
            (lambda (port) (display "ready\n" port)))))))
+
+;; Retain the plain audio configuration used by existing checks and hosts.
+(define %phosh-audio-shepherd-configuration (phosh-audio-shepherd-configuration))
 
 (define %phosh-audio-configuration
   (file-union
@@ -75,7 +88,7 @@
            "ctl_type.pipewire { lib \"" #$pipewire
            "/lib/alsa-lib/libasound_module_ctl_pipewire.so\" }\n")))
 
-(define (session-with-audio package)
+(define* (session-with-audio package #:optional (call-audio? #f))
   (program-file
    "phosh-session-with-audio"
    #~(begin
@@ -97,7 +110,9 @@
              (execl #$(file-append shepherd-for-home "/bin/shepherd") "shepherd"
                     "--socket" socket "--logfile" (string-append directory "/shepherd.log")
                     (string-append "--pid=" directory "/pid")
-                    "--config" #$%phosh-audio-shepherd-configuration))
+                    "--config" #$(if call-audio?
+                                     (phosh-audio-shepherd-configuration #t)
+                                     %phosh-audio-shepherd-configuration)))
            (exit
             (dynamic-wind
               (const #t)
@@ -122,13 +137,16 @@
                             (when (file-exists? file) (delete-file file)))
                           (list socket ready (string-append directory "/pid")))))))))))
 
-(define* (phosh-session #:key (package phosh) (keyboard-model "ppkb"))
+(define* (phosh-session #:key (package phosh) (keyboard-model "ppkb") dconf-profile
+                       (call-audio? #f))
   (program-file
    "phosh-session-launcher"
    #~(begin
        (setenv "XDG_CURRENT_DESKTOP" "Phosh:GNOME")
        (setenv "XDG_SESSION_TYPE" "wayland")
        (setenv "XKB_DEFAULT_MODEL" #$keyboard-model)
+       (setenv "MOZ_ENABLE_WAYLAND" "1")
+       #$@(if dconf-profile (list #~(setenv "DCONF_PROFILE" #$dconf-profile)) '())
        ;; The package/session manager selects GPU rendering and a session bus.
        ;; Source the Guix profile for session discovery and GSettings schemas.
        (execl #$(file-append bash "/bin/bash") "bash" "--login" "-c"
@@ -138,14 +156,24 @@
                ":\"${XDG_CONFIG_DIRS:-/etc/xdg}\"\n"
                "export PULSE_CLIENTCONFIG="
                #$(file-append %phosh-audio-configuration "/pulse/client.conf") "\n"
-               "exec " #$(session-with-audio package))))))
+               "exec " #$(session-with-audio package call-audio?))))))
 
-(define* (with-phosh os #:key (autologin-user #f) (keyboard-model "ppkb"))
+(define* (with-phosh os #:key (autologin-user #f) (keyboard-model "ppkb")
+                     (locked? #f) (on-screen-keyboard? #f) (call-audio? #f)
+                     dconf-profile)
   "Add a Phosh session on VT7 to OS.  Existing networking and modem services
-are retained.  AUTOLOGIN-USER must name an account declared by the host."
-  (let* ((session
+are retained.  AUTOLOGIN-USER must name an account declared by the host.
+LOCKED? starts the shell locked, including after logout when AUTOLOGIN-USER is
+set.  ON-SCREEN-KEYBOARD? adds Stevia and a manual Keyboard launcher."
+  (when (and autologin-user
+             (not (any (lambda (user) (string=? autologin-user (user-account-name user)))
+                       (operating-system-users os))))
+    (error "Phosh autologin user must be declared by the host" autologin-user))
+  (let* ((shell (if locked? phosh-locked phosh))
+         (session
           (greetd-user-session
-            (command (phosh-session #:keyboard-model keyboard-model))
+            (command (phosh-session #:package shell #:keyboard-model keyboard-model
+                                    #:dconf-profile dconf-profile #:call-audio? call-audio?))
             (command-args '())
             (xdg-session-type "wayland")))
          (additions
@@ -168,7 +196,12 @@ are retained.  AUTOLOGIN-USER must name an account declared by the host."
                           (terminal-vt "7")
                           (terminal-switch #t)
                           (extra-shepherd-requirement '(elogind dbus-system))
-                          (default-session-command (greetd-agreety-session (command session)))
+                          (default-session-user
+                            (if (and locked? autologin-user) autologin-user "greeter"))
+                          (default-session-command
+                            (if (and locked? autologin-user)
+                                session
+                                (greetd-agreety-session (command session))))
                           (initial-session-user autologin-user)
                           (initial-session-command session))))))))
          (combined-services
@@ -191,10 +224,26 @@ are retained.  AUTOLOGIN-USER must name an account declared by the host."
       (inherit os)
       (services
        (cons*
+        (simple-service 'phosh-pam pam-root-service-type
+                        (list (unix-pam-service "phosh" #:allow-empty-passwords? #f)))
         (simple-service 'phosh-runtime profile-service-type
-                        (list phosh feedbackd-next gnome-settings-daemon
-                              gsettings-desktop-schemas adwaita-icon-theme
-                              font-dejavu mesa pipewire wireplumber))
+                        (append
+                         (list shell feedbackd-next gnome-settings-daemon
+                               gsettings-desktop-schemas adwaita-icon-theme
+                               font-dejavu mesa pipewire wireplumber)
+                         (if on-screen-keyboard?
+                             (list phosh-osk-stevia phosh-keyboard-launcher) '())
+                         (if call-audio? (list libcallaudio) '())))
+        (simple-service
+         'phosh-session-autostart etc-service-type
+         (if on-screen-keyboard?
+             `(("xdg/autostart/sm.puri.OSK0.desktop"
+                 ,(mixed-text-file
+                   "sm.puri.OSK0.desktop"
+                   "[Desktop Entry]\nType=Application\nName=On-screen keyboard\nExec="
+                   phosh-osk-stevia "/bin/phosh-osk-stevia\n"
+                   "OnlyShowIn=Phosh;\nNoDisplay=true\nX-GNOME-AutoRestart=true\n")))
+             '()))
         (simple-service 'phosh-udev udev-service-type (list feedbackd-next))
         (modify-services combined-services
           (alsa-service-type config =>
