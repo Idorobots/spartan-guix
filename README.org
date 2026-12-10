@@ -503,6 +503,12 @@ on an inherited OS replaces the previous board selection, without stacking it.
 The optional host transform takes =(package output-system)= and returns a recipe;
 it composes after the board's platform transform.
 
+Ordinary =guix deploy= applies the machine's attached OS policy to its whole
+deployment computation, starting with remote sanity checks and boot parameter
+queries. Activation, Shepherd, kexec and bootloader helpers and their Guile
+extensions follow the same native-first rules. Policy scope is restored
+between machines and across build suspension or errors.
+
 For every package, mixed or not, the policy applies =forced-package-transform=
 before checking exact outputs. It defaults to identity, takes
 =(package output-system)= and must be idempotent. On Pi 3 it patches each target

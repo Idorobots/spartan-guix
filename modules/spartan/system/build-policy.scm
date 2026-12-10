@@ -1,4 +1,5 @@
 (define-module (spartan system build-policy)
+  #:use-module (gnu machine)
   #:use-module (gnu services)
   #:use-module (gnu services avahi)
   #:use-module (gnu services base)
@@ -312,3 +313,23 @@ Reapplying a policy replaces the old policy rather than composing board fixes."
 
 (module-set! (resolve-module '(gnu system)) 'operating-system-derivation
              policy-operating-system-derivation)
+
+;; Deployment lowers more than the OS: even its initial sanity checks and boot
+;; parameter queries generate remote programs with package/extension references
+;; (notably guile-gcrypt).  Keep the whole per-machine computation in the OS
+;; policy, including construction, execution and build-accumulation resumptions.
+(define original-deploy-machine deploy-machine)
+(define (policy-deploy-machine machine)
+  (let ((policy (operating-system-build-policy
+                 (machine-operating-system machine))))
+    (if policy
+        (call-with-build-policy policy
+          (lambda ()
+            (with-lowering-parameters
+             (list %build-role %current-system %current-target-system)
+             (list 'runtime (build-policy-system policy) #f)
+             (lambda () (original-deploy-machine machine)))))
+        (original-deploy-machine machine))))
+
+(module-set! (resolve-module '(gnu machine)) 'deploy-machine
+             policy-deploy-machine)
