@@ -365,8 +365,9 @@ are omitted. Declare each UPS using a driver from the
 
 Use unique UPS names; =port= defaults to =auto= and device =extra-config= extends
 its =ups.conf= section. Each declared device gets a =nut-driver-NAME= service;
-=upsd= starts after its drivers, networking and any =shepherd-requirement=.
-Shepherd supervises processes; NUT reconnects to hardware.
+=upsd= starts independently of its drivers, after =user-processes=, networking
+and any =shepherd-requirement=. Shepherd supervises processes; =upsd= reconnects
+to available drivers.
 
 The service creates the =nut= account, =/run/nut= and =/etc/nut=, installs the
 package and adds upstream USB udev permissions. Arrange serial-device access
@@ -388,7 +389,7 @@ Inspect the service with =herd status upsd= and query =upsc office@localhost=.
 
 ** Spartan Sensor Mesh
 
-Spartan Sensor Mesh 0.1.1 packages the released JVM agent and its matching web
+Spartan Sensor Mesh 0.2.2 packages the released JVM agent and its matching web
 interface. The agent runs as =ssm= and serves the bundled UI over its REST
 endpoint. By default it uses the =application.conf= shipped in the jar; supply a
 node configuration and optional HOCON override when needed:

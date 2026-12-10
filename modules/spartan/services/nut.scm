@@ -94,8 +94,7 @@
      (shepherd-service
       (documentation "Serve UPS status over the NUT protocol.")
       (provision '(upsd))
-      (requirement (append '(networking)
-                           (map driver-provision devices)
+      (requirement (append '(user-processes networking)
                            (upsd-configuration-shepherd-requirement config)))
       (start #~(make-forkexec-constructor
                 (list #$(file-append package "/sbin/upsd") "-F")

@@ -18,11 +18,11 @@
 (test-equal "only declared drivers are started"
   '((upsd) (nut-driver-office) (nut-driver-rack))
   (map shepherd-service-provision services))
-(test-equal "server depends on both drivers"
-  '(networking nut-driver-office nut-driver-rack)
+(test-equal "server starts independently of its drivers"
+  '(user-processes networking)
   (shepherd-service-requirement (car services)))
 (test-equal "consumer can order upsd after an external file provider"
-  '(networking nut-driver-office sops-secrets)
+  '(user-processes networking sops-secrets)
   (shepherd-service-requirement
    (car (shepherd (upsd-configuration
                     (ups (list first-ups))
