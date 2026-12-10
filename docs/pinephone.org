@@ -9,7 +9,7 @@ U-Boot discovers the installed memory.  The PinePhone Pro is different hardware.
 
 | Module | Entry points |
 |--------+--------------|
-| =(gnu system images pinephone)= | =pinephone-barebones-os=, =pinephone-image-type=, =pinephone-barebones-raw-image= |
+| =(gnu system images pinephone)= | =make-pinephone-build-policy=, =pinephone-barebones-os=, =pinephone-image-type=, =pinephone-barebones-raw-image= |
 | =(spartan packages pinephone)= | =linux-pinephone=, =u-boot-pinephone=, =crust-pinephone=, =eg25-manager=, =pinephone-modem-firmware=, =pinephone-modem-stock-firmware=, =pinephone-modem-efs-recovery= |
 | =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= |
 | =(spartan packages phosh)= | =phosh=, =phoc=, =phosh-session-manager=, =gmobile-next=, =feedbackd-next=, =polkit-next= |
@@ -54,6 +54,13 @@ PinePhone's serial-headphone adapter and appropriate privacy-switch setting.
 The base includes =%base-services=, =%base-packages=, NTP, filesystem growth and
 the same Guix substitute-key configuration as the other boards.  It applies
 the existing AArch64/Cortex-A53 build policy.
+
+Hosts can extend that policy with =make-pinephone-build-policy=, passing extra
+=#:mixed-packages= and a =#:package-transform= fallback callback. The factory
+retains the kernel, bootloader and firmware mixed roots and composes host fixes
+after the shared AArch64 fixes. The Cortex-A53 Guile transform remains mandatory
+and runs before native-substitute selection. =#:build-system= optionally selects
+the build coordinator's architecture.
 
 NetworkManager manages Wi-Fi and cellular connections, with wpa_supplicant,
 ModemManager and eg25-manager.  D-Bus, Polkit and elogind provide their runtime

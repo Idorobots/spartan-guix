@@ -12,6 +12,7 @@
   #:use-module (gnu system)
   #:use-module (gnu system file-systems)
   #:use-module (gnu system keyboard)
+  #:use-module ((guix config) #:select (%system))
   #:use-module (guix gexp)
   #:use-module (guix platforms arm)
   #:use-module (nongnu packages firmware)
@@ -25,17 +26,27 @@
   #:use-module (spartan system build-policy)
   #:use-module (spartan system image)
   #:use-module (gnu system image)
-  #:export (%pinephone-build-policy %pinephone-root-file-system
+  #:export (make-pinephone-build-policy %pinephone-build-policy %pinephone-root-file-system
             pinephone-barebones-os pinephone-image-type pinephone-barebones-raw-image))
 
-(define %pinephone-build-policy
+(define* (make-pinephone-build-policy #:key (build-system %system)
+                                      (mixed-packages '())
+                                      (package-transform (lambda (p system) p)))
+  "Extend the PinePhone's mixed roots and fallback fixes for a host.
+The Cortex-A53 Guile fix is always applied before native substitute selection."
   (make-build-policy
    #:system "aarch64-linux"
-   #:package-transform aarch64-package-transform
+   #:build-system build-system
+   #:package-transform
+   (lambda (p destination)
+     (package-transform (aarch64-package-transform p destination) destination))
    #:forced-package-transform aarch64-cortex-a53-guile-transform
-   #:mixed-packages (list guile-3.0 guile-3.0-latest shepherd-0.10 shepherd-1.0
-                          guile-ssh guile-readline sudo linux-pinephone
-                          u-boot-pinephone realtek-firmware anx7688-firmware)))
+   #:mixed-packages (append (list guile-3.0 guile-3.0-latest shepherd-0.10 shepherd-1.0
+                                 guile-ssh guile-readline sudo linux-pinephone
+                                 u-boot-pinephone realtek-firmware anx7688-firmware)
+                           mixed-packages)))
+
+(define %pinephone-build-policy (make-pinephone-build-policy))
 
 (define %pinephone-root-file-system
   (file-system
