@@ -312,10 +312,25 @@ it runs only after the original native-output check misses."
   ;; arguments.  Its original recipe must not inherit the caller's mapper.
   (define scoped-input (memoize (lambda (object) (fallback-input rewrite object))))
   (define (reference object)
-    (cond ((gexp? object) (argument object))
+    (cond ((gexp-input? object)
+           (gexp-input (reference (gexp-input-thing object))
+                       (gexp-input-output object)
+                       #:native? (gexp-input-native? object)))
+          ((gexp? object) (argument object))
           ((pair? object) (cons (reference (car object)) (reference (cdr object))))
           ((file-like? object) (scoped-input object))
           (else object)))
+  (define (map-arguments args)
+    ;; Reference constraints can contain bare packages or gexp-input records,
+    ;; not just gexps.  Route them too: otherwise checking an unwanted library
+    ;; (for example Qt in zbar-minimal) lowers an untouched cross dependency
+    ;; graph, bypassing native-only fallbacks and the selected package fixes.
+    (match args
+      (() '())
+      ((key value rest ...)
+       (cons* key ((if (memq key '(#:allowed-references #:disallowed-references))
+                       reference argument) value)
+              (map-arguments rest)))))
   (define (argument object)
     (cond
      ((gexp? object)
@@ -361,7 +376,7 @@ it runs only after the original native-output check misses."
                    (build-inputs (map input (bag-build-inputs lowered)))
                    (host-inputs (map input (bag-host-inputs lowered)))
                    (target-inputs (map input (bag-target-inputs lowered)))
-                   (arguments (argument (bag-arguments lowered)))))))
+                   (arguments (map-arguments (bag-arguments lowered)))))))
       (package
         (inherit fixed)
         (inputs (map input (package-inputs fixed)))

@@ -263,6 +263,60 @@
    (list (make-compilation-package-mapper identity) native-first)
    '("compilation mapper" "native-first mapper")))
 
+(with-store store
+  (for-each
+   (lambda (cross?)
+     (let* ((child (package (inherit (fixture "reference-constraint-child"))
+                     (outputs '("out" "data"))))
+            (fixed (package (inherit child) (name "fixed-reference-constraint-child")))
+            (references (list child (gexp-input child "data")
+                              (gexp-input child "data" #:native? #t) "out"))
+            (parent
+             (package (inherit (fixture "reference-constraint-parent"))
+               (build-system
+                (build-system
+                  (name 'reference-constraints)
+                  (description "Native and cross reference constraint fixture")
+                  (lower
+                   (lambda* (name #:key system target #:allow-other-keys)
+                     (bag (name name) (system system) (target target)
+                       (arguments (list #:allowed-references references
+                                        #:disallowed-references references))
+                       (build
+                        (lambda* (name #:optional inputs #:key system target
+                                       allowed-references disallowed-references
+                                       #:allow-other-keys)
+                          (gexp->derivation name #~(mkdir #$output)
+                                            #:system system #:target target #:graft? #f
+                                            #:allowed-references allowed-references
+                                            #:disallowed-references disallowed-references)))))))))))
+       (parameterize ((available? (const #f)))
+         (call-with-values
+             (lambda () (make-native-first-package-mapper
+                         (lambda (p system) (if (eq? p child) fixed p))))
+           (lambda (rewrite owns?)
+             (let* ((selected (rewrite parent))
+                    (drv (if cross?
+                             (package-cross-derivation store selected "aarch64-linux-gnu"
+                                                       "x86_64-linux" #:graft? #f)
+                             (package-derivation store selected "x86_64-linux" #:graft? #f)))
+                    (native (package-derivation store fixed "x86_64-linux" #:graft? #f))
+                    (runtime (if cross?
+                                 (package-cross-derivation store fixed "aarch64-linux-gnu"
+                                                           "x86_64-linux" #:graft? #f)
+                                 native)))
+               (for-each
+                (lambda (key)
+                  (test-assert (string-append (if cross? "cross: " "native: ") key
+                                              " routes bare packages and retains native flags and outputs")
+                    (let ((value (assoc-ref (derivation-builder-environment-vars drv) key)))
+                      (every (lambda (path) (string-contains value path))
+                             (list (derivation->output-path runtime)
+                                   (derivation->output-path runtime "data")
+                                   (derivation->output-path native "data"))))))
+                '("allowedReferences" "disallowedReferences"))))))))
+   '(#f #t)))
+
 (define runner (test-runner-current))
 (test-end "native-first-gexps")
 (exit (if (zero? (test-runner-fail-count runner)) 0 1))

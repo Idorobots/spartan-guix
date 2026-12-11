@@ -62,6 +62,9 @@ after the shared AArch64 fixes. The Cortex-A53 Guile transform remains mandatory
 and runs before native-substitute selection. =#:build-system= optionally selects
 the build coordinator's architecture.
 
+Hosts wanting desktop cross-build fallbacks must also include their applications
+and shell packages in =#:mixed-packages=.
+
 NetworkManager manages Wi-Fi and cellular connections, with wpa_supplicant,
 ModemManager and eg25-manager.  D-Bus, Polkit and elogind provide their runtime
 infrastructure.  DHCP comes from NetworkManager; a second dhcpcd service must
