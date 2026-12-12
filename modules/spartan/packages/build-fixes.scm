@@ -1,5 +1,6 @@
 (define-module (spartan packages build-fixes)
   #:use-module ((gnu packages gettext) #:select (gettext-minimal))
+  #:use-module (guix build-system)
   #:use-module (guix gexp)
   #:use-module (guix packages)
   #:use-module (guix utils)
@@ -13,10 +14,13 @@
 
 (define (disable-tests-package-transform base system)
   "Disable BASE's tests for any output SYSTEM, preserving other arguments."
-  (package/inherit base
-    (arguments
-     (substitute-keyword-arguments (package-arguments base)
-       ((#:tests? _ #f) #f)))))
+  ;; Trivial and raw bootstrap builders have no tests and reject #:tests?.
+  (if (memq (build-system-name (package-build-system base)) '(trivial raw))
+      base
+      (package/inherit base
+        (arguments
+         (substitute-keyword-arguments (package-arguments base)
+           ((#:tests? _ #f) #f))))))
 
 ;; Build policies own idempotence; these callbacks describe one recipe fix.
 (define (base-package-transform base system)
