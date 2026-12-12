@@ -46,6 +46,10 @@
   (list (%active-build-policy) (%current-system)
         (%current-target-system) (%build-role)))
 
+;; ARMhf management hosts compose platform fixes with their fallback test policy.
+(define (armhf-host-transform p system)
+  (disable-tests-package-transform (armhf-package-transform p system) system))
+
 (define (dependency-paths roots)
   (define seen (make-hash-table))
   (define (walk drv)
@@ -63,7 +67,7 @@
                  (%current-target-system #f))
     (define armhf-policy
       (make-build-policy #:system "armhf-linux"
-                         #:package-transform armhf-package-transform))
+                         #:package-transform armhf-host-transform))
     (define aarch64-policy
       (make-build-policy #:system "aarch64-linux"
                          #:package-transform aarch64-package-transform))
@@ -107,20 +111,20 @@
                  (package-derivation store libgpg-error "armhf-linux" #:graft? #f))
                 (fixed
                  (package-derivation
-                  store (armhf-package-transform libgpg-error "armhf-linux")
+                  store (armhf-host-transform libgpg-error "armhf-linux")
                   "armhf-linux" #:graft? #f))
                 (os (with-build-policy plain-os
                       ;; Availability decisions belong to each policy instance.
                       (make-build-policy #:system "armhf-linux"
-                                         #:package-transform armhf-package-transform)))
+                                         #:package-transform armhf-host-transform)))
                 (selected (paths (remote-lowering os))))
            (test-assert
                (if hit? "remote helper retains an exact native guile-gcrypt hit"
-                   "ARMhf remote-exp.scm selects the libgpg-error t-printf fix on a miss")
+                   "ARMhf remote-exp.scm disables libgpg-error tests on a miss")
              (member (derivation-file-name (if hit? upstream fixed)) selected))
            (test-assert
-               (if hit? "native hit does not introduce the fallback patch"
-                   "ARMhf remote helper does not schedule the broken upstream libgpg-error")
+               (if hit? "native hit does not introduce the fallback test policy"
+                   "ARMhf remote helper does not schedule the tests-enabled libgpg-error")
              (not (member (derivation-file-name (if hit? fixed upstream)) selected))))))
      '(#t #f))
 

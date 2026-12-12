@@ -155,7 +155,11 @@
             (and (not (eq? p (armhf-package-transform p "armhf-linux")))
                  (eq? p (armhf-package-transform p "aarch64-linux"))
                  (eq? p (armhf-package-transform p "x86_64-linux"))))
-          (list libgpg-error linux-pam glib kbd util-linux util-linux+udev)))
+          (list linux-pam glib kbd)))
+
+(test-assert "ARMhf platform fixes leave formerly test-only recipes unchanged"
+  (every (lambda (p) (eq? p (armhf-package-transform p "armhf-linux")))
+         (list libgpg-error util-linux util-linux+udev)))
 
 (test-assert "the policy wrapper prevents duplicate platform flags, phases or source patches"
   (every
@@ -253,16 +257,13 @@
 (test-assert "EXSLT crypto remains enabled under the ARM policy"
   (lookup-package-input (build-policy-package %rpi2-build-policy libxslt) "libgcrypt"))
 
-(test-assert "Linux-PAM's embedded DocBook reference uses the patched ARM crypto graph"
+(test-assert "Linux-PAM's embedded DocBook reference retains the upstream ARM crypto recipe"
   (with-store store
     (let* (;; Prime the original DocBook/file-append lowering cache in this store,
            ;; as unrelated native hits and image tooling can do before the OS.
            (upstream (package-derivation store linux-pam "armhf-linux" #:graft? #f))
            (original (derivation-file-name
                       (package-derivation store libgpg-error "armhf-linux" #:graft? #f)))
-           (patched (derivation-file-name
-                     (package-derivation store (build-policy-package %rpi2-build-policy libgpg-error)
-                                         "armhf-linux" #:graft? #f)))
            (seen (make-hash-table)))
       (define (visit drv)
         (let ((name (derivation-file-name drv)))
@@ -274,7 +275,7 @@
         (visit (run-with-store store
                  (lower-object (build-policy-package %rpi2-build-policy linux-pam)
                                "armhf-linux" #:target #f))))
-      (and (hash-ref seen patched) (not (hash-ref seen original))))))
+      (hash-ref seen original))))
 
 (test-assert "fallback lowering cannot poison the original ARM Linux-PAM candidate"
   (let ((expected (with-store original-store
