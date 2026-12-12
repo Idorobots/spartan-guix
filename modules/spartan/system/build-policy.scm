@@ -41,6 +41,34 @@
 ;; not stack adapters or keep the old board's Guile transformation.
 (define %original-packages (make-weak-key-hash-table))
 
+(define (make-idempotent-package-transform transform)
+  ;; Each policy creates one wrapper per stage.  Recipe properties survive
+  ;; package/inherit and dependency routing; no names or global registry are
+  ;; needed to recognize a stage's own output.  Compilation contexts stay apart.
+  (let ((stage (gensym "package-transform")))
+    (define (history p)
+      (or (assq-ref (package-properties p) 'spartan-package-transforms) '()))
+    (define apply-in-context
+      (memoize
+       (lambda (p destination system target)
+         (let ((key (list stage destination system target)))
+           (if (member key (history p))
+               p
+               (let ((selected (transform p destination)))
+                 ;; A no-op keeps its identity and does not trigger a second
+                 ;; native-output lookup.  Memoization still covers that input.
+                 (if (eq? selected p)
+                     p
+                     (package/inherit selected
+                       (properties
+                        (acons 'spartan-package-transforms
+                               (cons key (delete-duplicates
+                                          (append (history selected) (history p))))
+                               (alist-delete 'spartan-package-transforms
+                                             (package-properties selected))))))))))))
+    (lambda (p destination)
+      (apply-in-context p destination (%current-system) (%current-target-system)))))
+
 (define* (make-build-policy #:key system (build-system %system)
                             (mixed-packages '())
                             (forced-package-transform (lambda (p system) p))
@@ -48,13 +76,15 @@
   "Make an explicitly selected native-first OS build policy.
 SYSTEM is the OS output architecture; BUILD-SYSTEM is the runner architecture.
 FORCED-PACKAGE-TRANSFORM takes a package and output system and applies required
-fixes before substitute selection on the OS architecture.  Like PACKAGE-TRANSFORM,
-it must be idempotent and preserve each recipe's dependency graph.  A substitute
-of the fixed recipe is still eligible; build-machine packages are not forced.
+fixes before substitute selection on the OS architecture.  It must preserve
+each recipe's dependency graph.  A substitute of the fixed recipe is still
+eligible; build-machine packages are not forced.
 Every other package, mixed or not, uses its untouched upstream recipe whenever its
 exact outputs are local or substitutable.  On a miss, PACKAGE-TRANSFORM runs and
 the mixed set decides whether to cross-build.
-PACKAGE-TRANSFORM takes a package and output system and must be idempotent.
+PACKAGE-TRANSFORM takes a package and output system.  The policy makes both
+callbacks idempotent, tracking recipe identity and effective compilation context
+rather than package names or versions.  Callbacks need no already-applied marker.
 Image tools use it in their own build-system context; platform transforms must
 respect the package's effective output system."
   (call-with-values
@@ -62,6 +92,9 @@ respect the package's effective output system."
     (lambda (native-output-check prepare)
       (let* ((system (gnu-triplet->nix-system system))
              (build-system (gnu-triplet->nix-system build-system))
+             (package-transform (make-idempotent-package-transform package-transform))
+             (forced-package-transform
+              (make-idempotent-package-transform forced-package-transform))
              (force-package
               ;; Transform each original recipe, including bootstrap variants,
               ;; rather than replacing same-name packages with one final recipe.

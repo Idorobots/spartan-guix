@@ -512,7 +512,7 @@ between machines and across build suspension or errors.
 
 For every package, mixed or not, the policy applies =forced-package-transform=
 before checking exact outputs. It defaults to identity, takes
-=(package output-system)= and must be idempotent. On Pi 3 it patches each target
+=(package output-system)=. On Pi 3 it patches each target
 Guile recipe in place, preserving bootstrap variants and their dependency graphs;
 build-machine copies remain outside its scope. Substitutes of the fixed recipe
 are still eligible. A hit preserves that recipe's whole dependency graph and
@@ -533,9 +533,11 @@ objects without a policy and never rebinds upstream image-tool packages.
 
 =make-build-policy= takes =#:mixed-packages=, =#:forced-package-transform= and
 =#:package-transform=, along with the output and build systems. It has no default mixed roots or
-platform corrections. The transform must be idempotent, takes
+platform corrections. The transform takes
 =(package output-system)=, and handles all recipe changes, including Guile SDK
 corrections. Image tools use it in their own output context.
+
+The policy helpers make both callbacks idempotent.
 
 The Pi factory selects one implementation from =(spartan packages build-fixes)=:
 

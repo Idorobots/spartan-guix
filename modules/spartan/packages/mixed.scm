@@ -37,7 +37,8 @@ adapting selected packages.  A consumer whose exact upstream outputs are local o
 substitutable is returned unchanged; its transform and cross compilation run only
 on a miss.  Native consumers align duplicate selected inputs; cross consumers
 retain their build-machine tools.  PACKAGE-TRANSFORM takes a package and output
-system and forms native candidates and cross recipes.
+system and forms native candidates and cross recipes.  Build policies supply
+callbacks that are idempotent within each effective compilation context.
 No packages or platform fixes are selected by default."
      (let ((system (gnu-triplet->nix-system system))
            (runtime-system (gnu-triplet->nix-system runtime-system)))
@@ -288,7 +289,8 @@ platform.  This keeps recipe fixes inside the lowerer's captured recipe."
   "Return two procedures: a lazy native-first mapper and its ownership predicate.
 An exact native hit on the untouched upstream recipe is returned as-is, without
 calling TRANSFORM or SELECT-PACKAGE.  Only a miss applies TRANSFORM, which takes
-a recipe and its output system and must be idempotent, and visits fallback inputs.
+a recipe and its output system, and visits fallback inputs.  Build policies
+supply callbacks that are idempotent within each compilation context.
 FORCED-PACKAGE-TRANSFORM has the same signature and runs before the output check;
 its default is identity.
 Compilation adapters are retained, so each input is selected in its own eventual
@@ -298,7 +300,7 @@ it runs only after the original native-output check misses."
   (define owned (make-weak-key-hash-table))
   (define (owns? p)
     (or (hashq-ref owned p)
-        (eq? rewrite (hashq-ref %compilation-fallbacks p))))
+        (eq? map-inputs (hashq-ref %compilation-fallbacks p))))
   (define (input x)
     (match x
       ((label (? package? p) outputs ...) (cons* label (rewrite p) outputs))
@@ -429,7 +431,10 @@ it runs only after the original native-output check misses."
                      #:forced-package-transform forced-package-transform
                      #:package-transform transform
                      #:native-output-check native-output-check
-                     #:fallback rewrite)
+                     ;; The adapter has already selected and transformed this
+                     ;; root in its actual compilation context.  Route its
+                     ;; inputs without selecting it again as a native candidate.
+                     #:fallback map-inputs)
                    (package
                      (inherit base)
                      (build-system
@@ -602,8 +607,9 @@ native hit."
      "Compile BASE for SYSTEM with PACKAGE-TRANSFORM; used after an exact upstream
 miss.  The transformed recipe is built natively when its own outputs are
 available, otherwise cross-compiled from the runner platform.  Same-platform
-selection needs no query.  PACKAGE-TRANSFORM takes a package and output system and
-must be idempotent.  FORCED-PACKAGE-TRANSFORM has the same signature and runs on
+selection needs no query.  PACKAGE-TRANSFORM takes a package and output system.
+Build policies supply callbacks that are idempotent in each compilation context.
+FORCED-PACKAGE-TRANSFORM has the same signature and runs on
 the exact recipe before the output check, and on the fallback recipe before
 PACKAGE-TRANSFORM.  FALLBACK routes the transformed recipe's inputs on a miss or
 same-platform request.  Preserve output paths without copying."
@@ -631,7 +637,9 @@ same-platform request.  Preserve output paths without copying."
        ;; of the same adapter must not capture target-only fixes.
        (define exact-for
          (memoize (lambda (destination)
-                    (forced-package-transform (or upstream base) destination))))
+                    (parameterize ((%current-system destination)
+                                   (%current-target-system #f))
+                      (forced-package-transform (or upstream base) destination)))))
        (define native-for
          (memoize
           (lambda (destination)
@@ -668,7 +676,9 @@ same-platform request.  Preserve output paths without copying."
           (lambda (destination)
             ;; Ordinary transform of the exact recipe, before dependency
             ;; routing.  A native hit on this form must stop traversal.
-            (package-transform (exact-for destination) destination))))
+            (parameterize ((%current-system destination)
+                           (%current-target-system #f))
+              (package-transform (exact-for destination) destination)))))
        (define selection-for
          (memoize
           (lambda (destination)

@@ -25,7 +25,8 @@
 
 (define available? (@@ (spartan packages mixed) %native-outputs-available?))
 (available? (const #f))
-(use-modules (gnu system images raspberrypi))
+(use-modules (gnu system images raspberrypi)
+             (gnu system images pinephone))
 
 (test-begin "build-policy")
 
@@ -63,6 +64,119 @@
   (define (lower p system)
     (parameterize ((%graft? #f))
       (run-with-store store (lower-object p system #:target #f))))
+
+  (test-assert "transformation properties survive inheritance and composition without changing output paths"
+    (let* ((base (fixture "inherited-transform-state"))
+           (child (fixture "inherited-transform-child"))
+           (wrap (@@ (spartan system build-policy) make-idempotent-package-transform))
+           (append-version
+            (lambda (suffix)
+              (lambda (p system)
+                (package (inherit p)
+                  (version (string-append (package-version p) suffix))
+                  ;; A callback may replace properties; the policy retains the
+                  ;; other stage's history as well as this user property.
+                  (properties '((fixture . #t)))))))
+           (force (wrap (append-version "+forced")))
+           (ordinary (wrap (append-version "+ordinary"))))
+      (parameterize ((%current-system "x86_64-linux") (%current-target-system #f))
+        (let* ((fixed (ordinary (force base "x86_64-linux") "x86_64-linux"))
+               (copy (package (inherit fixed) (inputs (list child))))
+               (selected (ordinary (force copy "x86_64-linux") "x86_64-linux"))
+               (expected (package (inherit base) (version "1+forced+ordinary")
+                           (inputs (list child)))))
+          (and (eq? selected copy)
+               (assq-ref (package-properties selected) 'fixture)
+               (string=? (derivation-file-name (drv expected "x86_64-linux"))
+                         (derivation-file-name (drv selected "x86_64-linux"))))))))
+
+  (test-assert "transformation wrappers isolate native, cross, and independent policy stages"
+    (let* ((base (fixture "transform-context-state"))
+           (calls 0)
+           (raw (lambda (p system)
+                  (set! calls (+ calls 1))
+                  (package (inherit p)
+                    (version (string-append (package-version p)
+                                            (if (%current-target-system) "+cross" "+native"))))))
+           (wrap (@@ (spartan system build-policy) make-idempotent-package-transform))
+           (first (wrap raw)) (second (wrap raw)))
+      (parameterize ((%current-system "aarch64-linux") (%current-target-system #f))
+        (let ((native (first base "aarch64-linux")))
+          (and (eq? native (first base "aarch64-linux"))
+               (eq? native (first native "aarch64-linux"))
+               (= calls 1)
+               (string=? "1+native+native" (package-version (second native "aarch64-linux")))
+               (parameterize ((%current-system "x86_64-linux")
+                              (%current-target-system "aarch64-linux-gnu"))
+                 (string=? "1+cross" (package-version (first base "aarch64-linux"))))
+               (eq? native (first base "aarch64-linux"))
+               (= calls 3))))))
+
+  ;; No callback-side guard: a second application changes the derivation.  Test
+  ;; all policy factories and a routed propagated input, not just callback counts.
+  (for-each
+   (lambda (make-policy label)
+     (for-each
+      (lambda (hit?)
+        (test-assert (string-append label ": a mixed " (if hit? "hit skips" "miss applies once")
+                                    " an unguarded transform")
+          (let* ((child (fixture (string-append label "-once-child")))
+                 (base (package (inherit (fixture (string-append label "-once")))
+                         (propagated-inputs (list child))))
+                 (calls '())
+                 (transform
+                  (lambda (p system)
+                    (if (string=? (package-name p) (package-name base))
+                        (begin
+                          (set! calls (cons (list (package-version p) (%current-system)
+                                                 (%current-target-system)) calls))
+                          (package (inherit p)
+                            (version (string-append (package-version p) "+fix"))))
+                        p)))
+                 (policy (make-policy #:mixed-packages (list base)
+                                      #:package-transform transform)))
+            (parameterize ((available? (const hit?)))
+              (let* ((selected (drv (build-policy-package policy base) "aarch64-linux"))
+                     (expected (if hit? (drv base "aarch64-linux")
+                                   (package-cross-derivation
+                                    store (transform base "aarch64-linux")
+                                    "aarch64-linux-gnu" "x86_64-linux" #:graft? #f))))
+                (and (if hit? (null? calls) (every (lambda (v) (string=? (car v) "1")) calls))
+                     (string=? (derivation-file-name expected)
+                               (derivation-file-name selected))))))))
+      '(#t #f)))
+   (list (lambda* (#:key mixed-packages package-transform)
+           (make-build-policy #:system "aarch64-linux" #:build-system "x86_64-linux"
+                              #:mixed-packages mixed-packages #:package-transform package-transform))
+         (lambda* (#:key mixed-packages package-transform)
+           (make-raspberry-pi-build-policy
+            #:build-system "x86_64-linux" #:mixed-packages mixed-packages
+            #:package-transform package-transform))
+         (lambda* (#:key mixed-packages package-transform)
+           (make-pinephone-build-policy
+            #:build-system "x86_64-linux" #:mixed-packages mixed-packages
+            #:package-transform package-transform)))
+   '("generic" "raspberry-pi" "pinephone"))
+
+  (test-assert "unguarded forced and ordinary transforms survive internal copies without stacking"
+    (let* ((base (fixture "composed-once"))
+           (append-version
+            (lambda (suffix)
+              (lambda (p system)
+                (if (string=? (package-name p) (package-name base))
+                    (package (inherit p) (version (string-append (package-version p) suffix)))
+                    p))))
+           (force (append-version "+forced"))
+           (transform (append-version "+ordinary"))
+           (policy (make-build-policy
+                    #:system "aarch64-linux" #:build-system "x86_64-linux"
+                    #:mixed-packages (list base)
+                    #:forced-package-transform force #:package-transform transform))
+           (selected (drv (build-policy-package policy base) "aarch64-linux"))
+           (expected (package-cross-derivation
+                      store (transform (force base "aarch64-linux") "aarch64-linux")
+                      "aarch64-linux-gnu" "x86_64-linux" #:graft? #f)))
+      (string=? (derivation-file-name expected) (derivation-file-name selected))))
 
   (test-assert "a generic policy has no implicit Guile mixed root or board fixes"
     (let* ((policy (make-build-policy #:system "armhf-linux"))
@@ -136,13 +250,12 @@
               (base (package (inherit bootstrap) (inputs (list intermediate))))
               (transform
                (lambda (p system)
-                 (if (or (not (string=? (package-name p) "forced-bootstrap-tool"))
-                         (assq-ref (package-properties p) 'forced?))
+                 (if (not (string=? (package-name p) "forced-bootstrap-tool"))
                      p
                      (package (inherit p)
+                       (version (string-append (package-version p) "+forced"))
                        (arguments (list #:builder #~(begin (mkdir #$output)
-                                                          (display "fixed"))))
-                       (properties (acons 'forced? #t (package-properties p)))))))
+                                                          (display "fixed"))))))))
               (policy (make-build-policy #:system "aarch64-linux"
                                          #:forced-package-transform transform)))
          (parameterize ((available? (const hit?)))
@@ -264,10 +377,10 @@
               (queries '())
               (transform
                (lambda (p system)
-                 (if (and (string=? (package-name p) (package-name base))
-                          (string=? (package-version p) "1"))
+                 (if (string=? (package-name p) (package-name base))
                      (package (inherit p)
-                       (version (if (%current-target-system) "cross" "native")))
+                       (version (string-append (package-version p)
+                                               (if (%current-target-system) "+cross" "+native"))))
                      p)))
               (policy (make-build-policy #:system "armhf-linux" #:build-system "x86_64-linux"
                                          #:mixed-packages (list base)
@@ -276,7 +389,7 @@
                                      (set! queries (cons (package-version p) queries)) hit?)))
            (let* ((selected (drv (build-policy-package policy base) "armhf-linux"))
                   (expected-base (if hit? base
-                                     (package (inherit base) (version "cross"))))
+                                     (package (inherit base) (version "1+cross"))))
                   (expected (if hit? (drv expected-base "armhf-linux")
                                 (package-cross-derivation store expected-base "arm-linux-gnueabihf"
                                                           "x86_64-linux" #:graft? #f))))
@@ -296,7 +409,8 @@
       (parameterize ((available? (lambda (p candidate system)
                                   ;; The original is unavailable; its ordinary
                                   ;; repair has a usable native substitute.
-                                  (eq? p corrected))))
+                                  (and (string=? (package-name p) (package-name corrected))
+                                       (string=? (package-version p) "repaired")))))
         (string=?
          (derivation-file-name
           (drv (build-policy-package policy base) "armhf-linux"))
@@ -313,9 +427,13 @@
              #:system "armhf-linux"
              #:package-transform (lambda (p system) (if (eq? p child) fixed p)))))
       (parameterize ((available? (lambda (p candidate system)
-                                  (set! queries (cons p queries)) (eq? p fixed))))
+                                  (set! queries (cons p queries))
+                                  (and (string=? (package-name p) (package-name fixed))
+                                       (string=? (package-version p) "2")))))
         (let ((selected (drv (build-policy-package policy base) "armhf-linux")))
-          (and (memq child queries) (memq fixed queries)
+          (and (memq child queries)
+               (any (lambda (p) (and (string=? (package-name p) (package-name fixed))
+                                    (string=? (package-version p) "2"))) queries)
                (member (derivation-file-name (drv fixed "armhf-linux"))
                        (map derivation-input-path (derivation-inputs selected))))))))
 
