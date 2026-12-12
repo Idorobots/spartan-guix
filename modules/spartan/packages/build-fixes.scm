@@ -8,7 +8,15 @@
   #:use-module (spartan packages guile-snarf)
   #:export (armhf-package-transform
             aarch64-package-transform
-            aarch64-cortex-a53-guile-transform))
+            aarch64-cortex-a53-guile-transform
+            disable-tests-package-transform))
+
+(define (disable-tests-package-transform base system)
+  "Disable BASE's tests for any output SYSTEM, preserving other arguments."
+  (package/inherit base
+    (arguments
+     (substitute-keyword-arguments (package-arguments base)
+       ((#:tests? _ #f) #f)))))
 
 ;; Build policies own idempotence; these callbacks describe one recipe fix.
 (define (base-package-transform base system)
