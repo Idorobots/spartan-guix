@@ -68,7 +68,7 @@
   (test-assert "transformation properties survive inheritance and composition without changing output paths"
     (let* ((base (fixture "inherited-transform-state"))
            (child (fixture "inherited-transform-child"))
-           (wrap (@@ (spartan system build-policy) make-idempotent-package-transform))
+           (wrap make-idempotent-package-transform)
            (append-version
             (lambda (suffix)
               (lambda (p system)
@@ -98,7 +98,7 @@
                   (package (inherit p)
                     (version (string-append (package-version p)
                                             (if (%current-target-system) "+cross" "+native"))))))
-           (wrap (@@ (spartan system build-policy) make-idempotent-package-transform))
+           (wrap make-idempotent-package-transform)
            (first (wrap raw)) (second (wrap raw)))
       (parameterize ((%current-system "aarch64-linux") (%current-target-system #f))
         (let ((native (first base "aarch64-linux")))

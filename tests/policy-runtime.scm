@@ -160,8 +160,7 @@
 (test-assert "the policy wrapper prevents duplicate platform flags, phases or source patches"
   (every
    (lambda (transform system)
-     (let ((transform ((@@ (spartan system build-policy) make-idempotent-package-transform)
-                       transform)))
+     (let ((transform (make-idempotent-package-transform transform)))
        (every (lambda (base)
                 (let* ((fixed (transform base system))
                        (copy (package (inherit fixed))))

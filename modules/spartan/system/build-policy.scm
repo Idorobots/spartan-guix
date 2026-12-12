@@ -24,6 +24,7 @@
   #:use-module (spartan services spartan-sensor-mesh)
   #:use-module (srfi srfi-1)
   #:export (make-build-policy
+            make-idempotent-package-transform
             build-policy? build-policy-system build-policy-build-system
             build-policy-package with-build-policy operating-system-build-policy
             %active-build-policy %build-role))
@@ -42,7 +43,11 @@
 (define %original-packages (make-weak-key-hash-table))
 
 (define (make-idempotent-package-transform transform)
-  ;; Each policy creates one wrapper per stage.  Recipe properties survive
+  "Wrap TRANSFORM (package output-system) with context-aware idempotence.
+Create the wrapper once per transformation stage and reuse it for recursive
+calls.  Recipe properties preserve applied fixes through package inheritance;
+native and cross contexts and independently created wrappers remain separate."
+  ;; Each caller creates one wrapper per stage.  Recipe properties survive
   ;; package/inherit and dependency routing; no names or global registry are
   ;; needed to recognize a stage's own output.  Compilation contexts stay apart.
   (let ((stage (gensym "package-transform")))

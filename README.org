@@ -538,6 +538,9 @@ platform corrections. The transform takes
 corrections. Image tools use it in their own output context.
 
 The policy helpers make both callbacks idempotent.
+Callbacks that recursively transform dependencies can also use
+=make-idempotent-package-transform= from =(spartan system build-policy)=.
+Create that wrapper once and use it for the recursive calls as well.
 
 The Pi factory selects one implementation from =(spartan packages build-fixes)=:
 
