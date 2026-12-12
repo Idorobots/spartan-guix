@@ -10,27 +10,8 @@
             aarch64-package-transform
             aarch64-cortex-a53-guile-transform))
 
-;; A recipe can be visited as a native candidate and as a cross recipe.  Keep
-;; transforms idempotent without duplicating flags, phases, inputs or patches.
-;; Properties do not change derivations; the context-sensitive SDK fields stay
-;; deferred and are evaluated in the eventual native/cross build context.
-(define (transform-once key transform base system)
-  (let ((key (cons key system)))
-    (if (member key (or (assq-ref (package-properties base) 'spartan-transforms) '()))
-        base
-        (let ((selected (transform base system)))
-          (if (eq? selected base)
-              base
-              (package/inherit selected
-                (properties
-                 (acons 'spartan-transforms
-                        (cons key (or (assq-ref (package-properties selected) 'spartan-transforms) '()))
-                        (package-properties selected)))))))))
-
+;; Build policies own idempotence; these callbacks describe one recipe fix.
 (define (base-package-transform base system)
-  (transform-once 'base base-package-fix base system))
-
-(define (base-package-fix base system)
   (define (is? name version)
     (and (string=? (package-name base) name)
          (string=? (package-version base) version)))
@@ -77,12 +58,11 @@
 (define (aarch64-cortex-a53-guile-transform base system)
   (if (and (string=? system "aarch64-linux")
            (string=? (package-name base) "guile"))
-      (transform-once 'cortex-a53
-                      (lambda (p system) (guile-with-cortex-a53-fix p)) base system)
+      (guile-with-cortex-a53-fix base)
       base))
 
 (define (armhf-package-transform base system)
-  (transform-once 'armhf armhf-package-fix (base-package-transform base system) system))
+  (armhf-package-fix (base-package-transform base system) system))
 
 (define (armhf-package-fix base system)
   (define (is? name version)

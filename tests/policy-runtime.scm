@@ -56,15 +56,18 @@
                           (%current-target-system
                            (and cross? (if (string=? system "armhf-linux")
                                            "arm-linux-gnueabihf" "aarch64-linux-gnu"))))
-             (let* ((fixed (transform (if cortex?
-                                         (aarch64-cortex-a53-guile-transform base system)
-                                         base)
-                                     system))
-                     (text (object->string (package-arguments fixed))))
-               (and (eq? fixed (transform (if cortex?
-                                             (aarch64-cortex-a53-guile-transform fixed system)
-                                             fixed)
-                                         system))
+              (let* ((policy (make-build-policy
+                              #:system system #:build-system (%current-system)
+                              #:mixed-packages (list base)
+                              #:package-transform transform
+                              #:forced-package-transform
+                              (if cortex? aarch64-cortex-a53-guile-transform
+                                  (lambda (p system) p))))
+                     (fixed (build-policy-package policy base))
+                     (bag (package->bag fixed (%current-system) (%current-target-system)
+                                        #:graft? #f))
+                     (text (object->string (bag-arguments bag))))
+                (and (eq? fixed (build-policy-package policy fixed))
                     (eq? cortex? (and (string-contains text "--fix-cortex-a53-843419") #t))
                     (eq? cross? (and (string-contains text "use-native-sdk-preprocessor") #t))
                     (eq? cross? (and (string-contains text "use-native-sdk-pkg-config") #t))
@@ -154,13 +157,17 @@
                  (eq? p (armhf-package-transform p "x86_64-linux"))))
           (list libgpg-error linux-pam glib kbd util-linux util-linux+udev)))
 
-(test-assert "platform transforms never duplicate recipe flags, phases or source patches"
+(test-assert "the policy wrapper prevents duplicate platform flags, phases or source patches"
   (every
    (lambda (transform system)
-     (every (lambda (base)
-              (let ((fixed (transform base system)))
-                (eq? fixed (transform fixed system))))
-            (list kbd glib pango libgpg-error util-linux util-linux+udev)))
+     (let ((transform ((@@ (spartan system build-policy) make-idempotent-package-transform)
+                       transform)))
+       (every (lambda (base)
+                (let* ((fixed (transform base system))
+                       (copy (package (inherit fixed))))
+                  (and (eq? fixed (transform fixed system))
+                       (eq? copy (transform copy system)))))
+              (list kbd glib pango libgpg-error util-linux util-linux+udev))))
    (list armhf-package-transform aarch64-package-transform)
    '("armhf-linux" "aarch64-linux")))
 
