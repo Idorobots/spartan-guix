@@ -25,6 +25,7 @@ services.
 | =(spartan packages moonraker)= | =python-periphery= | Linux peripheral I/O. |
 | =(spartan packages moonraker-provider-shepherd)= | =moonraker-provider-shepherd= | MIT-licensed provider, policy-limited Guile helper and Moonraker compatibility patch. |
 | =(spartan packages mainsail)= | =mainsail= | Official pre-built Mainsail web interface. |
+| =(spartan packages mozilla)= | =firefox-bin= | Official precompiled Firefox stable release for AArch64 and x86-64 Linux. |
 | =(spartan packages nut)= | =nut= | UPS drivers, =upsd= and command-line clients. |
 | =(spartan packages spartan-sensor-mesh)= | =spartan-sensor-mesh=, =spartan-sensor-mesh-ui= | JVM agent and matching web interface. |
 | =(spartan packages phosh)= | =phosh=, =phoc= | Opt-in mobile Wayland shell and compositor, adapted from shegeley/x-files. |
@@ -115,6 +116,36 @@ See [[file:docs/epiphany.org][Programming Epiphany]] for the component packages,
 | Module | Package | Purpose |
 |--------+---------+---------|
 | =(spartan packages openjdk)= | =openjdk-armhf= | ARM hard-float JRE used by Spartan Sensor Mesh. |
+
+** Precompiled Firefox
+
+=(spartan packages mozilla)= provides =firefox-bin= from Mozilla's official
+=en-US= stable release archives for =aarch64-linux= and =x86_64-linux=.  The
+release URLs and architecture-specific SHA-256 hashes are pinned in the
+recipe; installation does not compile Firefox or require a browser substitute.
+The recipe patches all bundled ELF objects and subprocess loaders for Guix,
+preserving Firefox's packed relocations, and installs =bin/firefox=, a desktop
+entry and icons.  The built-in updater is disabled; upgrade the package through
+Guix.  The remaining runtime libraries are ordinary Guix dependencies.
+
+With the channel installed:
+
+#+begin_src sh
+guix install firefox-bin
+#+end_src
+
+Select it in a host's package list with:
+
+#+begin_src scheme
+(use-modules (spartan packages mozilla))
+;; Add firefox-bin to the host's packages instead of the source-built firefox.
+#+end_src
+
+When updating, consult Mozilla's
+[[https://product-details.mozilla.org/1.0/firefox_versions.json][release metadata]], download both architectures' release archives and verify
+them against the release's =SHA512SUMS=.  Update the version and both hashes in
+=modules/spartan/packages/mozilla.scm=.  The package's check phase launches the
+installed browser with =--version=; Guix's RUNPATH validation remains enabled.
 
 ** Seeed Studio 7-inch HDMI display
 
