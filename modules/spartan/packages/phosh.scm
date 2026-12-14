@@ -106,8 +106,8 @@ hotspot quick setting.")
           (add-after 'unpack 'use-elogind
             (lambda _
               (substitute* "gnome-session/gsm-systemd.c"
-                (("systemd/sd-login.h") "elogind/sd-login.h")
-                (("/run/systemd/seats/") "/run/elogind/seats/"))))
+                ;; Elogind 257 retains /run/systemd/seats for compatibility.
+                (("systemd/sd-login.h") "elogind/sd-login.h"))))
           (add-after 'install 'remove-systemd-units
             (lambda _
               (delete-file-recursively (string-append #$output "/lib/systemd")))))))
@@ -389,7 +389,11 @@ schemas for Phosh without installing the GNOME Shell session or executable.")
              (url "https://gitlab.gnome.org/World/Phosh/phosh")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
-       (sha256 (base32 "0rbymywn133awmwhnhwkjszf685g6h63brkqwxzc57i60wj3g8zn"))))
+       (sha256 (base32 "0rbymywn133awmwhnhwkjszf685g6h63brkqwxzc57i60wj3g8zn"))
+       (patches
+        (list (local-file
+               (canonicalize-path
+                (search-path %load-path "spartan/patches/phosh-power-menu-restart.patch")))))))
     (build-system meson-build-system)
     (arguments
      (list

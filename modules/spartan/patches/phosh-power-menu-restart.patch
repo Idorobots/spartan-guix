@@ -1,0 +1,76 @@
+Keep the existing long-press system modal, with restart and power-off available
+on the lockscreen too. Both actions still go through GNOME Session and elogind.
+
+--- a/src/power-menu-manager.c
++++ b/src/power-menu-manager.c
+@@ -58,7 +58,10 @@
+   g_return_if_fail (PHOSH_IS_POWER_MENU_MANAGER (self));
+ 
+   close_menu (self);
+-  phosh_session_manager_shutdown (sm);
++  if (g_str_equal (g_action_get_name (G_ACTION (action)), "reboot"))
++    phosh_session_manager_reboot (sm);
++  else
++    phosh_session_manager_shutdown (sm);
+ }
+ 
+ 
+@@ -159,8 +162,6 @@
+   /* TODO: Make them work on the lock screen too */
+   action = g_action_map_lookup_action (G_ACTION_MAP (self->menu_actions), "screen-lock");
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (action), !locked);
+-  action = g_action_map_lookup_action (G_ACTION_MAP (self->menu_actions), "poweroff");
+-  g_simple_action_set_enabled (G_SIMPLE_ACTION (action), !locked);
+ }
+ 
+ 
+@@ -190,6 +191,7 @@
+ static GActionEntry menu_entries[] = {
+   { .name = "emergency-call", .activate = on_emergency_call_activated },
+   { .name = "poweroff", .activate = on_power_off_activated },
++  { .name = "reboot", .activate = on_power_off_activated },
+   { .name = "screen-lock", .activate = on_screen_lock_activated },
+   { .name = "screenshot", .activate = on_screenshot_activated },
+   { .name = "suspend", .activate = on_suspend_activated },
+--- a/src/ui/power-menu.ui
++++ b/src/ui/power-menu.ui
+@@ -252,6 +252,39 @@
+                 <property name="top-attach">1</property>
+               </packing>
+             </child>
++            <child>
++              <object class="GtkButton" id="btn_restart">
++                <property name="visible">1</property>
++                <property name="action-name">power-menu.reboot</property>
++                <child>
++                  <object class="GtkBox">
++                    <property name="visible">1</property>
++                    <property name="halign">center</property>
++                    <property name="spacing">8</property>
++                    <property name="margin">12</property>
++                    <child>
++                      <object class="GtkImage">
++                        <property name="visible">1</property>
++                        <property name="icon-name">system-reboot-symbolic</property>
++                        <property name="pixel-size">32</property>
++                      </object>
++                    </child>
++                    <child>
++                      <object class="GtkLabel">
++                        <property name="visible">1</property>
++                        <property name="label" translatable="yes">Restart</property>
++                      </object>
++                    </child>
++                  </object>
++                </child>
++                <style><class name="flat"/></style>
++              </object>
++              <packing>
++                <property name="left-attach">0</property>
++                <property name="top-attach">2</property>
++                <property name="width">2</property>
++              </packing>
++            </child>
+           </object>
+         </child>
+       </object>
