@@ -95,24 +95,14 @@
        (origin
          (inherit (package-source gtk))
          (patch-guile guile-3.0-latest)
-         (modules '((guix build utils)))
-         (snippet
-          #~(begin
-              #$(origin-snippet (package-source gtk))
-              (substitute* "gdk/gdkglversionprivate.h"
-                (("#define GDK_GL_MIN_GLES_VERSION GDK_GL_VERSION_INIT \\(3, 0\\)")
-                 "#define GDK_GL_MIN_GLES_VERSION GDK_GL_VERSION_INIT (2, 0)")
-                (("  GDK_GL_VERSION_INIT \\(3, 0\\),")
-                 (string-append "  GDK_GL_VERSION_INIT (3, 0),\n"
-                                "  GDK_GL_VERSION_INIT (2, 0),")))
-              ;; Omitting EGL_RENDERABLE_TYPE implicitly requests GLES1, which
-              ;; is not available in all Mesa builds. Explicitly request GLES2.
-              (substitute* "gdk/gdkdisplay.c"
-                (("  attrs\\[i\\+\\+\\] = EGL_SURFACE_TYPE;")
-                 (string-append
-                  "  attrs[i++] = EGL_RENDERABLE_TYPE;\n"
-                  "  attrs[i++] = EGL_OPENGL_ES2_BIT;\n\n"
-                  "  attrs[i++] = EGL_SURFACE_TYPE;"))))))))))
+         ;; A byte-oriented patch also works when the source builder lacks a
+         ;; UTF-8 locale; Guile's substitute* decodes comments and uses regexec.
+         (patches
+          (append (origin-patches (package-source gtk))
+                  (list (local-file
+                         (canonicalize-path
+                          (search-path %load-path
+                                       "spartan/patches/gtk-gles2-contexts.patch")))))))))))
 
 (define megapixels-mobile
   (package
