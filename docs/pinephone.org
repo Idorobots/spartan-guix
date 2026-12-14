@@ -361,7 +361,7 @@ Each application is independently installable.  Neither the barebones image nor
 | =calls-mobile= | GNOME Calls, dialer and incoming-call UI | =gnome-calls= |
 | =gnome-contacts= | GNOME Contacts, address book | =gnome-contacts= |
 | =portfolio-mobile= | Portfolio with its Cairo typelib dependency | =portfolio= |
-| =megapixels-mobile= | Megapixels with a GLES2-compatible GTK preview | =megapixels= |
+| =megapixels-mobile= | Megapixels 2.1.0 with upstream software rendering on A64 | =megapixels= |
 
 #+begin_src sh
 guix install chatty-mobile
@@ -369,8 +369,8 @@ guix install calls-mobile
 guix install gnome-contacts
 #+end_src
 
-Select whichever applications are wanted.  The mobile variants inherit Guix's
-fixed-hash sources, patches and build recipes, using the same ModemManager and
+Select whichever applications are wanted.  The mobile variants reuse Guix's
+build recipes, using the same ModemManager and
 feedback libraries as the Phosh session.  Chatty's SMS plugin uses the shared
 ModemManager too.  Contacts is Guix's unchanged package, re-exported for
 convenience; no duplicate Contacts recipe is maintained.  Executable and desktop
@@ -378,19 +378,24 @@ launcher names remain upstream's names.
 
 Portfolio's GTK introspection data needs =cairo-1.0.typelib= at runtime. The
 mobile variant includes =gobject-introspection= in the inputs used by its GI
-wrapper. Megapixels uses a private GTK variant that restores GDK's GLES 2.0
-context minimum and version fallback, and explicitly requests GLES2-capable EGL
-configurations, with =GSK_RENDERER=cairo= and desktop GL/Vulkan disabled for
-that application. Its own GLES2 preview remains GPU accelerated on Lima.
-These are opt-in package variants; other applications use upstream GTK.
+wrapper. Megapixels is updated from Guix's legacy 1.8.3 to the pinned upstream
+2.1.0 release, with =libmegapixels= 0.2.3 and =libdng= 0.2.2. It uses stock GTK.
+Upstream detects the A64's device-tree compatible and selects Mesa software GL
+with =LIBGL_ALWAYS_SOFTWARE=1= before initializing GTK. This avoids the Mali-400's
+GLES2 limit without a GTK fork; the camera preview is software rendered for now.
+The package also provides the upstream camera configurations, DNG support and
+wrapped photo/video processing tools.
 
 The following checks exercise the actual XKB symbol layer, Portfolio's
-installed entrypoint, and a real
-GtkGLArea with Mesa restricted to GLES 2.0:
+installed entrypoint, a real GtkGLArea with stock GTK and software GLES 3.x,
+and Megapixels' installed JPEG postprocessor:
 
 #+begin_src sh
 make check-pinephone-keyboard check-phone-apps-runtime
 #+end_src
+
+On the PinePhone, verify both cameras, live preview, capture, saved images and
+responsiveness; the headless checks do not exercise camera hardware.
 
 For declarative installation, import =(spartan packages phone-apps)= and add the
 desired package values to the host's =operating-system= packages or Guix Home

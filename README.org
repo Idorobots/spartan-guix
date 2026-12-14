@@ -35,7 +35,8 @@ services.
 | =(spartan packages phosh)= | =phosh-session-manager= | Optional elogind-backed GNOME session protocol used by Phosh. |
 | =(spartan packages phosh)= | =qrcodegen= | Nayuki C QR library for the Wi-Fi hotspot quick setting. |
 | =(spartan packages phone-apps)= | =chatty-mobile=, =calls-mobile=, =gnome-contacts= | Opt-in messaging, dialer and contacts applications for Phosh. |
-| =(spartan packages phone-apps)= | =portfolio-mobile=, =megapixels-mobile= | Portfolio's runtime Cairo typelib and Megapixels' GLES2/Lima compatibility. |
+| =(spartan packages phone-apps)= | =portfolio-mobile=, =megapixels-mobile= | Portfolio's runtime Cairo typelib and Megapixels 2.1.0 with upstream A64 software rendering. |
+| =(spartan packages phone-apps)= | =libmegapixels=, =libdng= | Camera control/configurations and DNG support for Megapixels 2.x. |
 | =(spartan packages mobile-broadband)= | =modem-manager-next=, =libqmi-next=, =libmbim-next= | Shared mobile-broadband stack for headless and graphical systems. |
 
 *** Firmware & Device support

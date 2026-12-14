@@ -1,4 +1,4 @@
-"""Exercise a real GtkGLArea with Mesa capped at the PinePhone's GLES 2.0."""
+"""Render a GtkGLArea using stock GTK and Mesa's software GLES implementation."""
 
 import gi
 
@@ -11,32 +11,33 @@ failures = []
 window = Gtk.Window()
 area = Gtk.GLArea()
 area.set_use_es(True)
-area.set_required_version(2, 0)
+area.set_required_version(3, 0)
 window.set_child(area)
 
 
-def finish():
+def finish(*_):
     error = area.get_error()
     if error:
         failures.append(str(error))
     else:
         context = area.get_context()
-        if not context.get_use_es() or context.get_version()[0] != 2:
-            failures.append("Did not obtain a GLES 2.x context")
+        if not context.get_use_es() or context.get_version()[0] < 3:
+            failures.append("Did not obtain a GLES 3.x context")
     loop.quit()
     return GLib.SOURCE_REMOVE
 
 
 def timed_out():
-    failures.append("GLES2 context creation timed out")
+    failures.append("Software GLES rendering timed out")
     loop.quit()
     return GLib.SOURCE_REMOVE
 
 
-area.connect("realize", lambda *_: GLib.idle_add(finish))
+area.connect("render", finish)
+area.connect("realize", lambda *_: GLib.idle_add(finish) if area.get_error() else None)
 GLib.timeout_add_seconds(15, timed_out)
 window.present()
 loop.run()
 window.destroy()
 assert not failures, failures
-print("GtkGLArea created a real GLES 2.x context with Cairo-rendered controls.")
+print("GtkGLArea rendered with stock GTK and software GLES 3.x.")

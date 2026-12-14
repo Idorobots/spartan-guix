@@ -2,19 +2,31 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (define-module (spartan packages phone-apps)
+  #:use-module ((gnu packages compression) #:select (xz zlib))
   #:use-module ((gnu packages gnome) #:select (calls gnome-contacts))
   #:use-module ((gnu packages gnome-xyz) #:select (portfolio megapixels))
-  #:use-module ((gnu packages glib) #:select (gobject-introspection))
-  #:use-module ((gnu packages gtk) #:select (gtk))
-  #:use-module ((gnu packages guile) #:select (guile-3.0-latest))
+  #:use-module ((gnu packages glib) #:select (gobject-introspection python-pygobject))
+  #:use-module ((gnu packages gperf) #:select (gperf))
+  #:use-module ((gnu packages gstreamer)
+                #:select (gstreamer gst-plugins-base gst-plugins-good gst-plugins-ugly))
+  #:use-module ((gnu packages image) #:select (libjpeg-turbo libtiff))
+  #:use-module ((gnu packages man) #:select (scdoc))
   #:use-module ((gnu packages messaging) #:select (chatty purple-mm-sms))
+  #:use-module ((gnu packages pkg-config) #:select (pkg-config))
+  #:use-module ((gnu packages pulseaudio) #:select (pulseaudio))
+  #:use-module ((gnu packages python) #:select (python))
+  #:use-module ((gnu packages textutils) #:select (libconfig))
   #:use-module ((gnu packages xorg) #:select (xvfb-run-for-tests))
+  #:use-module (guix build-system meson)
   #:use-module (guix gexp)
+  #:use-module (guix git-download)
+  #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix packages)
   #:use-module (guix utils)
   #:use-module (spartan packages mobile-broadband)
   #:use-module ((spartan packages phosh) #:select (feedbackd-next))
-  #:export (chatty-mobile calls-mobile portfolio-mobile megapixels-mobile)
+  #:export (chatty-mobile calls-mobile portfolio-mobile megapixels-mobile
+            libmegapixels libdng)
   ;; Contacts needs no mobile-specific changes.  Re-export the original package
   ;; so a host can select all three applications from this module.
   #:re-export (gnome-contacts))
@@ -66,63 +78,94 @@
      (modify-inputs (package-inputs portfolio)
        (append gobject-introspection)))))
 
-(define gtk-for-gles2
-  (let ((base (with-managed-test-display gtk)))
-    (package
-      (inherit base)
-      (name "gtk-for-gles2")
-      (arguments
-       (substitute-keyword-arguments (package-arguments base)
-         ((#:configure-flags flags #~'()) #~(cons "--libdir=lib" #$flags))
-         ;; Only GDK's context negotiation changes. Keep its upstream suite and
-         ;; exercise a real GLES2 GtkGLArea in ci/phone-apps-runtime-check.scm.
-         ((#:test-options flags #~'())
-          #~(cons "--suite=gtk:gdk"
-                  ((@ (srfi srfi-1) remove)
-                   (lambda (flag) (string=? flag "--suite=gtk")) #$flags)))
-         ((#:phases phases)
-          #~(modify-phases #$phases
-              (add-after 'pre-check 'set-gtk-test-environment
-                (lambda* (#:key tests? inputs #:allow-other-keys)
-                  (when tests?
-                    (setenv "DBUS_FATAL_WARNINGS" "0")
-                    (setenv "TZDIR" (search-input-directory inputs "share/zoneinfo")))))))))
-      ;; GTK 4.22 raises GDK's GLES minimum to 3.0 even for applications which
-      ;; render their UI with Cairo. Lima (Mali-400) supports GLES 2.0. Restore
-      ;; GDK's GLES2 contexts for Megapixels' own GLES2 preview; do not lower the
-      ;; requirements of GTK's GL renderer or change GTK for other applications.
-      (source
-       (origin
-         (inherit (package-source gtk))
-         (patch-guile guile-3.0-latest)
-         ;; A byte-oriented patch also works when the source builder lacks a
-         ;; UTF-8 locale; Guile's substitute* decodes comments and uses regexec.
-         (patches
-          (append (origin-patches (package-source gtk))
-                  (list (local-file
-                         (canonicalize-path
-                          (search-path %load-path
-                                       "spartan/patches/gtk-gles2-contexts.patch")))))))))))
+(define libmegapixels
+  (package
+    (name "libmegapixels")
+    (version "0.2.3")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://gitlab.com/megapixels-org/libmegapixels")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256 (base32 "0mrpnx6p57xmp2paipjkxjp3x6bh32m528zazfnhdcy0aa66d1k1"))))
+    (build-system meson-build-system)
+    (arguments (list #:configure-flags #~(list "--libdir=lib")))
+    (native-inputs (list pkg-config))
+    (inputs (list libconfig))
+    (home-page "https://gitlab.com/megapixels-org/libmegapixels")
+    (synopsis "Camera configuration and control library for Megapixels")
+    (description "This library provides camera discovery, device configurations,
+capture pipelines and automatic camera controls for Megapixels.")
+    (license license:gpl3+)))
+
+(define libdng
+  (package
+    (name "libdng")
+    (version "0.2.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://gitlab.com/megapixels-org/libdng")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256 (base32 "1x0ifykvhqiq47xgmxplfcc2g3194y7ck3x7kkkp28zvmpj37b6q"))))
+    (build-system meson-build-system)
+    (arguments (list #:configure-flags #~(list "--libdir=lib")))
+    (native-inputs (list pkg-config scdoc))
+    (inputs (list libtiff libjpeg-turbo xz zlib))
+    (home-page "https://gitlab.com/megapixels-org/libdng")
+    (synopsis "Read and write Digital Negative images")
+    (description "This library wraps libtiff to read and write DNG images and
+camera profiles.  It includes tools for creating and inspecting raw images.")
+    (license license:expat)))
 
 (define megapixels-mobile
   (package
     (inherit megapixels)
     (name "megapixels-mobile")
+    (version "2.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://gitlab.com/megapixels-org/Megapixels")
+             (commit version)))
+       (file-name (git-file-name name version))
+       (sha256 (base32 "1lgdvnlgmalns535rd51ldq5pgysq759p0cmb0j4bixpx1yvqwby"))))
+    (native-inputs
+     (modify-inputs (package-native-inputs megapixels)
+       (append gperf)))
     (inputs
      (modify-inputs (package-inputs megapixels)
-       (replace "gtk" gtk-for-gles2)))
+       (append libmegapixels libdng libjpeg-turbo pulseaudio python python-pygobject
+               gstreamer gst-plugins-base gst-plugins-good gst-plugins-ugly)))
+    ;; 2.1.0 selects software GL on the A64 before initializing stock GTK.
     (arguments
      (substitute-keyword-arguments (package-arguments megapixels)
-       ((#:glib-or-gtk? _ #f) #t)
-       ((#:phases phases)
-        #~(modify-phases #$phases
-            (add-after 'glib-or-gtk-wrap 'select-gles2-preview
-              (lambda _
-                (wrap-program (string-append #$output "/bin/megapixels")
-                  ;; GTK's controls use CPU rendering. The application's
-                  ;; camera preview still uses Lima's accelerated GLES2 path.
-                  '("GSK_RENDERER" = ("cairo"))
-                  '("GDK_DISABLE" "," prefix ("gl-api" "vulkan")))))))))))
+        ((#:glib-or-gtk? _ #f) #t)
+        ((#:phases phases)
+         #~(modify-phases #$phases
+             (add-after 'glib-or-gtk-wrap 'wrap-movie-tools
+               (lambda* (#:key inputs outputs #:allow-other-keys)
+                 (wrap-program (string-append (assoc-ref outputs "out")
+                                              "/share/megapixels/movie.sh")
+                   `("PATH" prefix (,(string-append (assoc-ref inputs "coreutils") "/bin"))))
+                 (wrap-program (string-append (assoc-ref outputs "out")
+                                              "/libexec/megapixels/mpegize.py")
+                   `("GUIX_PYTHONPATH" prefix
+                     (,(string-append (assoc-ref inputs "python-pygobject")
+                                      "/lib/python"
+                                      #$(version-major+minor (package-version python))
+                                      "/site-packages")))
+                   `("GI_TYPELIB_PATH" prefix (,(getenv "GI_TYPELIB_PATH")))
+                   `("GST_PLUGIN_SYSTEM_PATH" prefix (,(getenv "GST_PLUGIN_SYSTEM_PATH")))
+                   `("PATH" prefix
+                     ,(map (lambda (name)
+                             (string-append (assoc-ref inputs name) "/bin"))
+                           '("coreutils" "imagemagick" "libraw"))))))))))))
 
 (define chatty-mobile
   (package

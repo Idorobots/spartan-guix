@@ -8,7 +8,6 @@
              (guix utils)
              (spartan packages phone-apps))
 
-(define gtk-gles2 (@@ (spartan packages phone-apps) gtk-for-gles2))
 (define python-directory
   (string-append "/lib/python" (version-major+minor (package-version python))
                  "/site-packages"))
@@ -27,23 +26,25 @@
      ;; wrapper, including the formerly missing cairo-1.0 typelib.
      (unless (zero? (system* #$(file-append xvfb-run-for-tests "/bin/xvfb-run") "-a"
                             #$(file-append portfolio-mobile "/bin/portfolio") "--help"))
-       (error "Portfolio's installed entrypoint failed"))
+        (error "Portfolio's installed entrypoint failed"))
+      ;; Its help path imports GStreamer through the installed Python wrapper.
+      (unless (zero? (system* #$(file-append megapixels-mobile
+                                            "/libexec/megapixels/mpegize.py")))
+        (error "Megapixels movie helper failed to import GStreamer"))
      (setenv "GUIX_PYTHONPATH"
              (string-append #$(file-append python-pygobject python-directory) ":"
                             #$(file-append python-pycairo python-directory)))
      (setenv "GI_TYPELIB_PATH"
              (string-join
-              (list #$(file-append gtk-gles2 "/lib/girepository-1.0")
+               (list #$(file-append gtk "/lib/girepository-1.0")
                     #$(file-append gobject-introspection "/lib/girepository-1.0")
                     #$@(map (lambda (input)
                               (file-append (cadr input) "/lib/girepository-1.0"))
-                            (package-transitive-propagated-inputs gtk-gles2)))
+                             (package-transitive-propagated-inputs gtk)))
               ":"))
-     (setenv "GSK_RENDERER" "cairo")
-     (setenv "GDK_DISABLE" "gl-api,vulkan")
-     (setenv "GDK_BACKEND" "x11")
-     (setenv "LIBGL_ALWAYS_SOFTWARE" "1")
-     (setenv "MESA_GLES_VERSION_OVERRIDE" "2.0")
+      (setenv "GDK_BACKEND" "x11")
+      ;; Match Megapixels 2.1.0's upstream A64 software-rendering selection.
+      (setenv "LIBGL_ALWAYS_SOFTWARE" "1")
      (setenv "GTK_A11Y" "none")
       (unless (zero? (system* #$(file-append xvfb-run-for-tests "/bin/xvfb-run") "-a"
                              "-s" "-screen 0 1024x768x24 +extension GLX -noreset"
@@ -51,7 +52,21 @@
                              (string-append "--dbus-daemon="
                                             #$(file-append dbus "/bin/dbus-daemon")) "--"
                              #$(file-append python "/bin/python3")
-                            #$(local-file "gles2-context-check.py")))
-       (error "GTK GLES2 context check failed"))
+                             #$(local-file "software-gl-context-check.py")))
+        (error "GTK software GL context check failed"))
+      ;; Exercise the installed postprocessor and its runtime PATH without a
+      ;; camera: upstream's YUV path must copy the JPEG and clean up its burst.
+      (mkdir "burst")
+      (call-with-output-file "burst/1.jpg"
+        (lambda (port) (display "camera-frame" port)))
+      (unless (zero? (system* #$(file-append megapixels-mobile
+                                            "/share/megapixels/postprocess.sh")
+                             "burst" "capture" "0"))
+        (error "Megapixels postprocessor failed"))
+      (unless (and (not (file-exists? "burst"))
+                   (string=? (call-with-input-file "capture.jpg" get-string-all)
+                             "camera-frame"))
+        (error "Megapixels postprocessor did not preserve the capture"))
      (call-with-output-file (string-append #$output "/result")
-       (lambda (port) (display "Portfolio import and GTK GLES2 context checks passed.\n" port)))))
+        (lambda (port)
+          (display "Portfolio import, software GL and Megapixels postprocessing checks passed.\n" port)))))
