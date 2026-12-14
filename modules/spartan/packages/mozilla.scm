@@ -16,6 +16,7 @@
   #:use-module (gnu packages linux)
   #:use-module (gnu packages pciutils)
   #:use-module (gnu packages pulseaudio)
+  #:use-module (gnu packages python)
   #:use-module (gnu packages video)
   #:use-module (gnu packages xdisorg)
   #:use-module (gnu packages xorg)
@@ -128,8 +129,8 @@
                          (string-append #$output "/bin/firefox"))
                 ;; Keep the real launcher's basename: it locates firefox-bin
                 ;; relative to /proc/self/exe.  Wrap the profile symlink only.
-                (wrap-program (string-append #$output "/bin/firefox")
-                  `("XDG_DATA_DIRS" prefix
+                 (wrap-program (string-append #$output "/bin/firefox")
+                   `("XDG_DATA_DIRS" prefix
                     (,(string-append #$(this-package-input "gtk+") "/share"))))
                 (mkdir-p applications)
                 (call-with-output-file (string-append applications "/firefox.desktop")
@@ -195,4 +196,91 @@ updater.")
     (license
      (list license:mpl2.0
            (license:nonfree
-            "https://www.mozilla.org/about/legal/terms/firefox/")))))
+             "https://www.mozilla.org/about/legal/terms/firefox/")))))
+
+(define mobile-firefox-styles
+  ;; Use the maintained mobile project's CSS without its unrelated browser
+  ;; policies, extension downloads or obsolete XPCOM autoconfig loader.
+  (package
+    (name "mobile-firefox-styles")
+    (version "4.3.2")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://gitlab.com/postmarketOS/mobile-config-firefox/-/archive/"
+                           "5326d1d42a92200d9afbb09fe826a8d7ef41fbc3/"
+                           "mobile-config-firefox-5326d1d42a92200d9afbb09fe826a8d7ef41fbc3.tar.gz"))
+       (sha256 (base32 "1yzgvczi2zqsal501wa410mvhgdhnnsqgmx67f3kcckmy7i8mhy4"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (replace 'install
+            (lambda _
+              (use-modules (ice-9 textual-ports))
+              (mkdir-p #$output)
+              (for-each
+               (lambda (name)
+                 (call-with-output-file (string-append #$output "/" name ".css")
+                   (lambda (port)
+                     (for-each
+                      (lambda (file)
+                        (display (call-with-input-file file get-string-all) port)
+                        (newline port))
+                      (cons "src/common/header.css"
+                            (sort (find-files (string-append "src/" name) "\\.css$")
+                                  string<?))))))
+               '("userChrome" "userContent")))))))
+    (home-page "https://gitlab.com/postmarketOS/mobile-config-firefox")
+    (synopsis "Narrow-screen Firefox interface styles")
+    (description "CSS from postmarketOS's mobile Firefox configuration adapts
+browser chrome, menus and settings pages to narrow touchscreens.")
+    (license license:mpl2.0)))
+
+(define-public firefox-mobile
+  (package
+    (inherit firefox-bin)
+    (name "firefox-mobile")
+    (arguments
+     (substitute-keyword-arguments (package-arguments firefox-bin)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'install-integration 'mobile-integration
+              (lambda _
+                (let* ((directory (string-append #$output "/lib/firefox"))
+                       (launcher (string-append #$output "/libexec/firefox-mobile")))
+                  (mkdir-p (dirname launcher))
+                  (copy-file #$(local-file
+                                (canonicalize-path
+                                 (search-path %load-path "spartan/files/firefox/mobile.py")))
+                             launcher)
+                  (substitute* launcher
+                    (("#!/usr/bin/env python3")
+                     (string-append "#!" #$(file-append python-minimal "/bin/python3")))
+                    (("@FIREFOX@") (string-append directory "/firefox"))
+                    (("@STYLES@") #$mobile-firefox-styles)
+                    (("@GTK_SHARE@") #$(file-append gtk+ "/share")))
+                  (chmod launcher #o755)
+                  (delete-file (string-append #$output "/bin/firefox"))
+                  (symlink launcher (string-append #$output "/bin/firefox"))
+                  ;; Phosh tracks StartupNotify launches until the application
+                  ;; completes the protocol.  This upstream archive can leave
+                  ;; that splash covering an already mapped Firefox window.
+                  (substitute* (string-append #$output "/share/applications/firefox.desktop")
+                    (("StartupNotify=true") "StartupNotify=false"))
+                  (call-with-output-file (string-append directory "/distribution/policies.json")
+                    (lambda (port)
+                      (display "{\"policies\":{\"DisableAppUpdate\":true,\"OverrideFirstRunPage\":\"\",\"OverridePostUpdatePage\":\"\"}}\n" port)))
+                  (mkdir-p (string-append directory "/defaults/pref"))
+                  (call-with-output-file (string-append directory "/defaults/pref/mobile.js")
+                    (lambda (port)
+                      (display "// Mobile defaults; user preferences remain editable.
+pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);
+pref(\"browser.aboutwelcome.enabled\", false);
+pref(\"browser.shell.checkDefaultBrowser\", false);
+pref(\"browser.tabs.inTitlebar\", 1);
+pref(\"apz.allow_zooming\", true);
+pref(\"apz.allow_double_tap_zooming\", true);
+" port))))))))))
+    (synopsis "Firefox with persistent mobile profile and adaptive interface")))

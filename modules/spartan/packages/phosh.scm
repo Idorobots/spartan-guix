@@ -389,11 +389,7 @@ schemas for Phosh without installing the GNOME Shell session or executable.")
              (url "https://gitlab.gnome.org/World/Phosh/phosh")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
-       (sha256 (base32 "0rbymywn133awmwhnhwkjszf685g6h63brkqwxzc57i60wj3g8zn"))
-       (patches
-        (list (local-file
-               (canonicalize-path
-                (search-path %load-path "spartan/patches/phosh-power-menu-restart.patch")))))))
+        (sha256 (base32 "0rbymywn133awmwhnhwkjszf685g6h63brkqwxzc57i60wj3g8zn"))))
     (build-system meson-build-system)
     (arguments
      (list

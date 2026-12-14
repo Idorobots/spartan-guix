@@ -12,6 +12,7 @@ TESTS := $(sort $(wildcard tests/*.scm))
 .PHONY: check-image-pinephone check-discovery-pinephone check-pinephone-kernel check-pinephone-packages check-pinephone-bootstrap
 .PHONY: check-phosh check-phosh-audio check-phosh-phone check-phone-apps
 .PHONY: check-pinephone-keyboard check-phone-apps-runtime
+.PHONY: check-firefox-mobile check-mobile-time
 .PHONY: check-pinephone-efs-recovery check-pinephone-stock-firmware
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
@@ -130,6 +131,12 @@ check-pinephone-keyboard:
 
 check-phone-apps-runtime:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/phone-apps-runtime-check.scm
+
+check-firefox-mobile:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/firefox-mobile-check.scm
+
+check-mobile-time:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/mobile-time-check.scm
 
 check-phone-apps:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts \

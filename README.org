@@ -26,6 +26,8 @@ services.
 | =(spartan packages moonraker-provider-shepherd)= | =moonraker-provider-shepherd= | MIT-licensed provider, policy-limited Guile helper and Moonraker compatibility patch. |
 | =(spartan packages mainsail)= | =mainsail= | Official pre-built Mainsail web interface. |
 | =(spartan packages mozilla)= | =firefox-bin= | Official precompiled Firefox stable release for AArch64 and x86-64 Linux. |
+| =(spartan packages mozilla)= | =firefox-mobile= | Same browser with a persistent user profile and narrow-screen CSS. |
+| =(spartan packages time)= | =shepherd-timedated= | Polkit-authorized timedate1 interface, adapted from OpenRC-settingsd for Shepherd. |
 | =(spartan packages nut)= | =nut= | UPS drivers, =upsd= and command-line clients. |
 | =(spartan packages spartan-sensor-mesh)= | =spartan-sensor-mesh=, =spartan-sensor-mesh-ui= | JVM agent and matching web interface. |
 | =(spartan packages phosh)= | =phosh=, =phoc= | Opt-in mobile Wayland shell and compositor, adapted from shegeley/x-files. |
@@ -82,6 +84,7 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(gnu system images pinephone)= | =pinephone-barebones-os=, =pinephone-barebones-raw-image= | Minimal AArch64 PinePhone system with Wi-Fi, LTE modem and keyboard support. |
 | =(spartan services pinephone)= | =eg25-manager-service-type= | Shepherd supervision and modem device rules. |
 | =(spartan services phosh)= | =with-phosh=, =phosh-session= | Opt-in Phosh session using Guix greetd and hardware rendering. |
+| =(spartan services time)= | =mobile-time-service-type= | Offline-tolerant Chrony supervision and GNOME Date & Time settings integration. |
 
 See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
 See [[file:docs/ebaz4205.org][EBAZ4205 board support]] for SD boot, Ethernet-clock variants and build commands.
