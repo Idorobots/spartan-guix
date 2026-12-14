@@ -59,7 +59,8 @@ The Cortex-A53 Guile fix is always applied before native substitute selection."
     (host-name "pinephone")
     (timezone "Etc/UTC")
     (locale "en_US.utf8")
-    (keyboard-layout (keyboard-layout "us" #:model "ppkb"))
+    (keyboard-layout (keyboard-layout "us" #:model "ppkb"
+                                     #:options '("lv3:ralt_switch")))
     (kernel linux-pinephone)
     (kernel-arguments (append '("console=tty0" "console=ttyS0,115200")
                               %default-kernel-arguments))

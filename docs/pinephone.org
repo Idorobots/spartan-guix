@@ -302,12 +302,13 @@ initial and default sessions launch that user's locked session.  The helper
 checks that the account exists and installs a =phosh= PAM service that rejects
 empty passwords.  Phosh authenticates the account password with its lockscreen.
 
-=#:on-screen-keyboard?= installs Stevia (=phosh-osk-stevia=), its session
-autostart entry and the =mobi.phosh.Keyboard.desktop= manual launcher.  Configure
+=#:on-screen-keyboard?= installs Stevia (=phosh-osk-stevia=) and its session
+autostart entry. Use Phosh's stock home-bar long press for manual activation.
+Configure
 =org.gnome.desktop.a11y.applications screen-keyboard-enabled=true= and
 =mobi.phosh.osk ignore-hw-keyboards=false= in the host's Dconf profile to keep
 manual activation available while suppressing automatic activation with the
-keyboard case attached.  Pin the Keyboard launcher in the host's favorites.
+keyboard case attached.
 Phoc includes the Mutter keybinding schemas required by virtual keyboards.
 
 =#:dconf-profile= selects a host-provided Dconf profile without writing user
@@ -359,6 +360,8 @@ Each application is independently installable.  Neither the barebones image nor
 | =chatty-mobile= | Chatty, SMS and messaging | =chatty= |
 | =calls-mobile= | GNOME Calls, dialer and incoming-call UI | =gnome-calls= |
 | =gnome-contacts= | GNOME Contacts, address book | =gnome-contacts= |
+| =portfolio-mobile= | Portfolio with its Cairo typelib dependency | =portfolio= |
+| =megapixels-mobile= | Megapixels with a GLES2-compatible GTK preview | =megapixels= |
 
 #+begin_src sh
 guix install chatty-mobile
@@ -372,6 +375,22 @@ feedback libraries as the Phosh session.  Chatty's SMS plugin uses the shared
 ModemManager too.  Contacts is Guix's unchanged package, re-exported for
 convenience; no duplicate Contacts recipe is maintained.  Executable and desktop
 launcher names remain upstream's names.
+
+Portfolio's GTK introspection data needs =cairo-1.0.typelib= at runtime. The
+mobile variant includes =gobject-introspection= in the inputs used by its GI
+wrapper. Megapixels uses a private GTK variant that restores GDK's GLES 2.0
+context minimum and version fallback, and explicitly requests GLES2-capable EGL
+configurations, with =GSK_RENDERER=cairo= and desktop GL/Vulkan disabled for
+that application. Its own GLES2 preview remains GPU accelerated on Lima.
+These are opt-in package variants; other applications use upstream GTK.
+
+The following checks exercise the actual XKB symbol layer, Portfolio's
+installed entrypoint, and a real
+GtkGLArea with Mesa restricted to GLES 2.0:
+
+#+begin_src sh
+make check-pinephone-keyboard check-phone-apps-runtime
+#+end_src
 
 For declarative installation, import =(spartan packages phone-apps)= and add the
 desired package values to the host's =operating-system= packages or Guix Home

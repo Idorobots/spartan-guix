@@ -11,6 +11,7 @@ TESTS := $(sort $(wildcard tests/*.scm))
 .PHONY: check-image-ebaz4205 check-discovery-ebaz4205 check-ebaz4205-assets check-ebaz4205-kernel
 .PHONY: check-image-pinephone check-discovery-pinephone check-pinephone-kernel check-pinephone-packages check-pinephone-bootstrap
 .PHONY: check-phosh check-phosh-audio check-phosh-phone check-phone-apps
+.PHONY: check-pinephone-keyboard check-phone-apps-runtime
 .PHONY: check-pinephone-efs-recovery check-pinephone-stock-firmware
 
 # GUIX_LOAD_FLAGS permits a pinned Nonguix checkout when developing without an
@@ -124,11 +125,19 @@ check-phosh-audio:
 check-phosh-phone:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/phosh-phone-check.scm
 
+check-pinephone-keyboard:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/pinephone-keyboard-check.scm
+
+check-phone-apps-runtime:
+	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts -f ci/phone-apps-runtime-check.scm
+
 check-phone-apps:
 	$(GUIX) build -L modules $(GUIX_LOAD_FLAGS) --no-grafts \
 		-e '(@ (spartan packages phone-apps) chatty-mobile)' \
 		-e '(@ (spartan packages phone-apps) calls-mobile)' \
-		-e '(@ (spartan packages phone-apps) gnome-contacts)'
+		-e '(@ (spartan packages phone-apps) gnome-contacts)' \
+		-e '(@ (spartan packages phone-apps) portfolio-mobile)' \
+		-e '(@ (spartan packages phone-apps) megapixels-mobile)'
 
 # Exercise named discovery from an installed channel profile (as CI does).
 check-discovery:

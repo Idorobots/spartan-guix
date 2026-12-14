@@ -164,7 +164,7 @@
   "Add a Phosh session on VT7 to OS.  Existing networking and modem services
 are retained.  AUTOLOGIN-USER must name an account declared by the host.
 LOCKED? starts the shell locked, including after logout when AUTOLOGIN-USER is
-set.  ON-SCREEN-KEYBOARD? adds Stevia and a manual Keyboard launcher."
+set.  ON-SCREEN-KEYBOARD? starts Stevia for the shell's stock manual controls."
   (when (and autologin-user
              (not (any (lambda (user) (string=? autologin-user (user-account-name user)))
                        (operating-system-users os))))
@@ -232,7 +232,7 @@ set.  ON-SCREEN-KEYBOARD? adds Stevia and a manual Keyboard launcher."
                                gsettings-desktop-schemas adwaita-icon-theme
                                font-dejavu mesa pipewire wireplumber)
                          (if on-screen-keyboard?
-                             (list phosh-osk-stevia phosh-keyboard-launcher) '())
+                              (list phosh-osk-stevia) '())
                          (if call-audio? (list libcallaudio) '())))
         (simple-service
          'phosh-session-autostart etc-service-type

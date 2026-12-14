@@ -29,7 +29,6 @@
   #:use-module (guix build-system meson)
   #:use-module (guix build-system copy)
   #:use-module (guix build-system gnu)
-  #:use-module (guix build-system trivial)
   #:use-module (guix download)
   #:use-module (guix gexp)
   #:use-module (guix git-download)
@@ -38,7 +37,7 @@
   #:use-module (guix utils)
   #:use-module (spartan packages mobile-broadband)
   #:export (phosh phosh-locked phosh-osk-stevia phoc phosh-session-manager qrcodegen
-            phosh-keyboard-launcher gmobile-next feedbackd-next polkit-next))
+            gmobile-next feedbackd-next polkit-next))
 
 (define qrcodegen
   (package
@@ -448,45 +447,6 @@ with a lock screen, notifications and adaptive application support.  It runs
 on the Phoc compositor.  Install a session service separately to start it.")
     (home-page "https://gitlab.gnome.org/World/Phosh/phosh")
     (license license:gpl3+)))
-
-(define phosh-keyboard-launcher
-  (let ((command
-         (program-file
-          "phosh-show-keyboard"
-          #~(begin
-              ;; Let the overview fold and restore the application's input focus.
-              (usleep 300000)
-              (execl (string-append #$glib:bin "/bin/gdbus") "gdbus" "call" "--session"
-                     "--dest" "sm.puri.OSK0" "--object-path" "/sm/puri/OSK0"
-                     "--method" "sm.puri.OSK0.SetVisible" "true")))))
-    (package
-      (name "phosh-keyboard-launcher")
-      (version "1.0")
-      (source #f)
-      (build-system trivial-build-system)
-      (arguments
-       (list
-        #:builder
-        #~(begin
-            (mkdir #$output)
-            (mkdir (string-append #$output "/bin"))
-            (symlink #$command (string-append #$output "/bin/phosh-show-keyboard"))
-            (mkdir (string-append #$output "/share"))
-            (mkdir (string-append #$output "/share/applications"))
-            (call-with-output-file
-                (string-append #$output "/share/applications/mobi.phosh.Keyboard.desktop")
-              (lambda (port)
-                (display (string-append
-                          "[Desktop Entry]\nType=Application\nName=Keyboard\n"
-                          "Icon=input-keyboard-symbolic\nExec=" #$command
-                          "\nTerminal=false\nStartupNotify=false\n"
-                          "Categories=Utility;Accessibility;\n"
-                          "X-Purism-FormFactor=Workstation;Mobile;\n") port))))))
-      (home-page "https://gitlab.gnome.org/World/Phosh/phosh")
-      (synopsis "Manually reveal Phosh's on-screen keyboard")
-      (description "This desktop launcher shows the session's OSK via Phosh's
-D-Bus interface, including when a physical keyboard suppresses automatic activation.")
-      (license license:gpl3+))))
 
 (define phosh-locked
   ;; Put --locked on the shell itself, not phosh-session (which does not forward
