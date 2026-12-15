@@ -1,8 +1,30 @@
 Look up DCP profiles in every configured directory, not every suffix of the
-first format string.  Use the sensor-specific DCP name for user overrides too.
+first format string.  Use the sensor-specific DCP name for user overrides too,
+and match libmegapixels' Front/Rear labels to the bundled lowercase filenames.
 
 --- a/src/dcp.c
 +++ b/src/dcp.c
+@@ -8,6 +8,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <strings.h>
+ #include <unistd.h>
+ #ifndef SYSCONFDIR
+ #include "config.h"
+@@ -65,6 +66,12 @@
+                           char *model,
+                           const char *sensor)
+ {
++        // libmegapixels camera labels are Front/Rear; DCP filenames are lowercase.
++        if (strcasecmp(sensor, "front") == 0) {
++                sensor = "front";
++        } else if (strcasecmp(sensor, "rear") == 0) {
++                sensor = "rear";
++        }
+         const char *home = getenv("HOME");
+         char *config_home = getenv("XDG_CONFIG_HOME");
+         int fch = 0;
 @@ -75,9 +75,10 @@
          // Check in XDG_CONFIG_HOME/megapixels/config
          snprintf(conffile,
