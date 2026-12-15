@@ -1,4 +1,5 @@
 (use-modules (gnu packages base)
+             (gnu packages commencement)
              (gnu packages glib)
              (gnu packages gtk)
              (gnu packages python)
@@ -22,6 +23,26 @@
      (setenv "HOME" (string-append (getcwd) "/home"))
      (setenv "XDG_RUNTIME_DIR" (string-append (getcwd) "/runtime"))
      (setenv "GSETTINGS_BACKEND" "memory")
+     (setenv "PATH" (string-append #$(file-append gcc-toolchain "/bin") ":"
+                                  (or (getenv "PATH") "")))
+     (setenv "C_INCLUDE_PATH" #$(file-append gcc-toolchain "/include"))
+     (setenv "LIBRARY_PATH" #$(file-append gcc-toolchain "/lib"))
+     ;; Compile the package's real lookup/parser code, then find and parse both
+     ;; installed camera profiles from an unrelated working directory.
+     (unless (zero? (system* #$(file-append gcc-toolchain "/bin/gcc")
+                            "-I" #$(file-append (package-source megapixels-mobile) "/src")
+                            "-I" #$(file-append libdng "/include")
+                            "-I" #$(file-append libmegapixels "/include")
+                            "-DSYSCONFDIR=\"etc\""
+                            (string-append "-DDATADIR=\"" #$megapixels-mobile "/share\"")
+                            #$(file-append (package-source megapixels-mobile) "/src/dcp.c")
+                            #$(local-file "../tests/megapixels-calibration.c")
+                            "-L" #$(file-append libdng "/lib")
+                            (string-append "-Wl,-rpath," #$libdng "/lib")
+                            "-ldng" "-o" "calibration-check"))
+       (error "Megapixels calibration regression failed to compile"))
+     (unless (zero? (system* "./calibration-check"))
+       (error "Megapixels cannot find or load its installed camera profiles"))
      ;; Importing Portfolio's real entrypoint exercises its installed GI
      ;; wrapper, including the formerly missing cairo-1.0 typelib.
      (unless (zero? (system* #$(file-append xvfb-run-for-tests "/bin/xvfb-run") "-a"

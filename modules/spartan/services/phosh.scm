@@ -87,6 +87,16 @@
       ,(plain-file "org.gnome.SettingsDaemon.XSettings.desktop"
                    "[Desktop Entry]\nType=Application\nName=XSettings\nHidden=true\n")))))
 
+(define %phosh-osk-autostart
+  ;; Start at the upstream Panel phase, and let GNOME Session track Stevia's
+  ;; RegisterClient handshake and restart it if it exits unexpectedly.
+  (mixed-text-file
+   "sm.puri.OSK0.desktop"
+   "[Desktop Entry]\nType=Application\nName=On-screen keyboard\nExec="
+   phosh-osk-stevia "/bin/phosh-osk-stevia --allow-replacement\n"
+   "OnlyShowIn=Phosh;\nNoDisplay=true\nX-GNOME-Autostart-Phase=Panel\n"
+   "X-GNOME-Provides=inputmethod\nX-GNOME-Autostart-Notify=true\nX-GNOME-AutoRestart=true\n"))
+
 (define %phosh-alsa-options
   ;; As in Guix Home's PipeWire service, resolve the ALSA plugins explicitly:
   ;; alsa-lib's compiled-in plugin directory belongs to another store item.
@@ -174,8 +184,10 @@
                 ;; Set these after the login profile, which may set XDG paths.
                 "export XDG_CONFIG_DIRS=" #$%phosh-session-configuration
                 ":" #$%phosh-audio-configuration
-               ":\"${XDG_CONFIG_DIRS:-/etc/xdg}\"\n"
-               "export PULSE_CLIENTCONFIG="
+                ;; /etc/profile sets XDG_CONFIG_DIRS to profile directories,
+                ;; omitting /etc/xdg where our OSK autostart entry is installed.
+                ":/etc/xdg\"${XDG_CONFIG_DIRS:+:}$XDG_CONFIG_DIRS\"\n"
+                "export PULSE_CLIENTCONFIG="
                 #$(file-append %phosh-audio-configuration "/pulse/client.conf") "\n"
                 "exec " #$(session-with-audio package call-audio?))))))
 
@@ -258,12 +270,7 @@ set.  ON-SCREEN-KEYBOARD? starts Stevia for the shell's stock manual controls."
         (simple-service
          'phosh-session-autostart etc-service-type
          (if on-screen-keyboard?
-             `(("xdg/autostart/sm.puri.OSK0.desktop"
-                 ,(mixed-text-file
-                   "sm.puri.OSK0.desktop"
-                   "[Desktop Entry]\nType=Application\nName=On-screen keyboard\nExec="
-                   phosh-osk-stevia "/bin/phosh-osk-stevia\n"
-                   "OnlyShowIn=Phosh;\nNoDisplay=true\nX-GNOME-AutoRestart=true\n")))
+             `(("xdg/autostart/sm.puri.OSK0.desktop" ,%phosh-osk-autostart))
              '()))
         (simple-service 'phosh-udev udev-service-type (list feedbackd-next))
         (modify-services combined-services

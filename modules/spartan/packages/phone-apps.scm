@@ -156,9 +156,11 @@ camera profiles.  It includes tools for creating and inspecting raw images.")
        (file-name (git-file-name name version))
         (sha256 (base32 "1lgdvnlgmalns535rd51ldq5pgysq759p0cmb0j4bixpx1yvqwby"))
         (patches
-         (list (local-file
-                (canonicalize-path
-                 (search-path %load-path "spartan/patches/megapixels-open-error.patch")))))))
+         (map (lambda (name)
+                (local-file
+                 (canonicalize-path
+                  (search-path %load-path (string-append "spartan/patches/" name)))))
+              '("megapixels-open-error.patch" "megapixels-calibration-search.patch")))))
     (native-inputs
      (modify-inputs (package-native-inputs megapixels)
        (append gperf)))
