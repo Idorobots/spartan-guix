@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_long:
+        description: Run long-running integration builds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +24,7 @@ jobs:
     timeout-minutes: 90
     env:
       GUILE_AUTO_COMPILE: "0"
+      RUN_LONG_CHECKS: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_long) || contains(github.event.pull_request.labels.*.name, 'run-long-checks') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -39,13 +45,21 @@ jobs:
         run: make check GUIX='guix time-machine -C channels-ci.scm --'
       - name: Dry-run board images and named discovery
         run: make check-image check-discovery check-discovery-parallella check-discovery-pinephone GUIX='guix time-machine -C channels-ci.scm --'
+      # Long-running integration builds are opt-in: dispatch manually with
+      # run_long=true or add the run-long-checks PR label. Run them locally
+      # with the corresponding make check-* targets.
       - name: Cross-compile Parallella device trees and peripheral drivers
+        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-parallella-kernel GUIX='guix time-machine -C channels-ci.scm --'
       - name: Check PinePhone device tree, drivers and raw SD bootstrap
+        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-pinephone-kernel check-pinephone-bootstrap GUIX='guix time-machine -C channels-ci.scm --'
       - name: Verify optional PinePhone EFS recovery and stock firmware payloads
+        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-pinephone-efs-recovery check-pinephone-stock-firmware GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional Phosh and check headless shell startup
+        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-phosh GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional phone applications
+        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-phone-apps GUIX='guix time-machine -C channels-ci.scm --'
