@@ -39,7 +39,8 @@
   #:use-module (guix utils)
   #:use-module (spartan packages mobile-broadband)
   #:export (phosh phosh-locked phosh-osk-stevia phoc phosh-session-manager qrcodegen
-            gmobile-next feedbackd-next polkit-next phosh-mobile-settings))
+            gmobile-next feedbackd-next gardenhostd-with-chassis
+            polkit-next phosh-mobile-settings))
 
 (define qrcodegen
   (package
@@ -211,8 +212,32 @@ Phosh runtime dependency, independent of the headless PinePhone system.")
                     (delete-file-recursively "subprojects")))))
     (arguments
      (substitute-keyword-arguments (package-arguments feedbackd)
-       ((#:configure-flags flags #~'()) #~(cons "--libdir=lib" #$flags))))
+       ((#:configure-flags flags #~'()) #~(cons "--libdir=lib" #$flags))
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'unpack 'locate-led-helper
+              (lambda _
+                ;; Upstream installs this rule verbatim, not through Meson
+                ;; substitution. udev must run the helper from this package.
+                (substitute* "data/72-feedbackd.rules"
+                  (("/usr/libexec/fbd-ledctrl")
+                   (string-append #$output "/libexec/fbd-ledctrl")))))))))
     (inputs (list dbus gmobile-next gsound json-glib libgudev))))
+
+(define gardenhostd-with-chassis
+  ;; GSD uses hostname1.Chassis to select its handset/tablet power behavior.
+  ;; Gardenhostd 1.1 implements hostname properties but omits this property.
+  (package
+    (inherit gardenhostd)
+    (source
+     (origin
+       (inherit (package-source gardenhostd))
+       (patches
+        (append (origin-patches (package-source gardenhostd))
+                (list (local-file
+                       (canonicalize-path
+                        (search-path %load-path
+                                     "spartan/patches/gardenhostd-chassis.patch"))))))))))
 
 (define gvdb-source
   (origin

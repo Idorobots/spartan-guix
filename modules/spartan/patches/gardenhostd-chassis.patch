@@ -1,0 +1,25 @@
+Expose the declared chassis to desktop power managers.
+
+GNOME Settings Daemon suppresses desktop inactivity warnings on handsets and
+tablets by reading hostname1.Chassis.  Read it from the standard machine-info
+file, preserving the existing hostname methods and an empty unspecified value.
+
+--- a/gardenhostd.py
++++ b/gardenhostd.py
+@@ -33,6 +33,9 @@ INTERFACE_XML = """\
+     <property name="PrettyHostname" type="s" access="read">
+       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+     </property>
++    <property name="Chassis" type="s" access="read">
++      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/>
++    </property>
+     <method name="SetHostname">
+       <arg name="hostname" type="s" direction="in"/>
+       <arg name="interactive" type="b" direction="in"/>
+@@ -270,4 +273,6 @@ def on_get_property(connection: Gio.DBusConnection, sender: str,
+         return GLib.Variant("s", read_etc_hostname())
+     if property_name == "PrettyHostname":
+         return GLib.Variant("s", read_machine_info().get("PRETTY_HOSTNAME", ""))
++    if property_name == "Chassis":
++        return GLib.Variant("s", read_machine_info().get("CHASSIS", ""))
+     return None

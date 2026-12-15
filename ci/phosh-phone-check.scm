@@ -14,6 +14,53 @@
      ("autostart/sm.puri.OSK0.desktop"
       ,(@@ (spartan services phosh) %phosh-osk-autostart)))))
 
+(define platform-controller
+  (program-file
+   "phosh-phone-platform-controller"
+   #~(begin
+       (use-modules (ice-9 popen) (ice-9 textual-ports))
+       ;; An isolated bus stands in for the system bus; no root or host daemon.
+       (setenv "DBUS_SYSTEM_BUS_ADDRESS" (getenv "DBUS_SESSION_BUS_ADDRESS"))
+       (setenv "GARDENHOSTD_ETC_MACHINE_INFO" (string-append (getcwd) "/machine-info"))
+       (setenv "GARDENHOSTD_ETC_HOSTNAME" (string-append (getcwd) "/hostname"))
+       (define (metadata text)
+         (call-with-output-file "machine-info" (lambda (port) (display text port))))
+       (define (property name expected)
+         (let* ((port (open-pipe* OPEN_READ (string-append #$glib:bin "/bin/gdbus")
+                                 "call" "--system" "--timeout=2"
+                                 "--dest" "org.freedesktop.hostname1"
+                                 "--object-path" "/org/freedesktop/hostname1"
+                                 "--method" "org.freedesktop.DBus.Properties.Get"
+                                 "org.freedesktop.hostname1" name))
+                (text (get-string-all port))
+                (status (close-pipe port)))
+           (and (zero? status) (string-contains text expected))))
+       (metadata "CHASSIS=handset\nPRETTY_HOSTNAME=\"PinePhone\"\n")
+       (call-with-output-file "hostname" (lambda (port) (display "pinephone\n" port)))
+       (let ((daemon (primitive-fork)))
+         (when (zero? daemon)
+           (execl #$(file-append gardenhostd-with-chassis "/libexec/gardenhostd") "gardenhostd"))
+         (dynamic-wind
+           (const #t)
+           (lambda ()
+             (let wait ((remaining 50))
+               (unless (property "Chassis" "'handset'")
+                 (when (zero? remaining) (error "hostname1 does not report handset chassis"))
+                 (usleep 100000)
+                 (wait (- remaining 1))))
+             (unless (and (property "StaticHostname" "'pinephone'")
+                          (property "PrettyHostname" "'PinePhone'"))
+               (error "Chassis support broke existing hostname properties"))
+             (metadata "CHASSIS=\"tablet\"\n")
+             (unless (property "Chassis" "'tablet'")
+               (error "hostname1 did not read quoted chassis metadata"))
+             (delete-file "machine-info")
+             (unless (property "Chassis" "''")
+               (error "Missing chassis metadata must return an empty string")))
+           (lambda ()
+             (false-if-exception (kill daemon SIGTERM))
+             (waitpid daemon)))))))
+
 (define controller
   (program-file
    "phosh-phone-check-controller"
@@ -84,6 +131,36 @@
      (setenv "WLR_HEADLESS_OUTPUTS" "1")
      (setenv "PATH" (string-append #$(file-append dbus "/bin") ":"
                                   #$(file-append coreutils "/bin")))
+     ;; Exercise the installed hostname1 daemon used by GSD's chassis query.
+     (unless (zero? (system* #$(file-append coreutils "/bin/timeout") "--kill-after=3" "20"
+                            #$(file-append dbus "/bin/dbus-run-session") "--"
+                            #$platform-controller))
+       (error "Phone chassis D-Bus integration failed"))
+     (let ((rule (call-with-input-file
+                     #$(file-append feedbackd-next "/lib/udev/rules.d/72-feedbackd.rules")
+                   get-string-all)))
+       (unless (and (string-contains rule #$(file-append feedbackd-next "/libexec/fbd-ledctrl"))
+                    (not (string-contains rule "/usr/libexec/fbd-ledctrl")))
+         (error "Feedback LED rule does not resolve its installed helper")))
+     ;; Real helper, fake sysfs: verify multicolor and pattern attributes get
+     ;; group-write access without requiring PinePhone hardware or root.
+     (mkdir "led")
+     (for-each
+      (lambda (attribute)
+        (call-with-output-file (string-append "led/" attribute)
+          (lambda (port)
+            (display (if (string=? attribute "trigger") "none [pattern]\n" "0\n") port)))
+        (chmod (string-append "led/" attribute) #o644))
+      '("brightness" "multi_intensity" "trigger" "pattern" "repeat" "hw_pattern"))
+     (unless (zero? (system* #$(file-append feedbackd-next "/libexec/fbd-ledctrl")
+                            "-p" (string-append (getcwd) "/led") "-t" "pattern"
+                            "-G" (group:name (getgrgid (getgid)))))
+       (error "Feedback LED helper failed to set permissions"))
+     (for-each
+      (lambda (attribute)
+        (unless (= #o664 (stat:perms (stat (string-append "led/" attribute))))
+          (error "LED attribute lacks its intended group-only write access" attribute)))
+      '("brightness" "multi_intensity" "pattern" "repeat" "hw_pattern"))
      (let ((entry (call-with-input-file
                       #$(file-append phosh-locked "/share/applications/mobi.phosh.Shell.desktop")
                     get-string-all)))
@@ -100,4 +177,5 @@
          (display (call-with-input-file (string-append #$output "/session.log") get-string-all))
          (error "Locked shell integration failed" status)))
      (call-with-output-file (string-append #$output "/result")
-        (lambda (port) (display "Locked startup and session OSK toggle checks passed.\n" port)))))
+       (lambda (port)
+         (display "Handset chassis, feedback LED permissions, locked startup and session OSK toggle checks passed.\n" port)))))
