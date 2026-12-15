@@ -1,0 +1,27 @@
+Stop capability probing after a failed open, and close devices on probe errors.
+
+--- a/src/camera.c
++++ b/src/camera.c
+@@ -48,10 +48,13 @@
+ MPCamera *
+ mp_camera_new(libmegapixels_camera *camera)
+ {
+-        libmegapixels_open(camera);
++        if (libmegapixels_open(camera) != 0) {
++                return NULL;
++        }
+         // Query capabilities
+         struct v4l2_capability cap;
+         if (xioctl(camera->video_fd, VIDIOC_QUERYCAP, &cap) == -1) {
++                libmegapixels_close(camera);
+                 return NULL;
+         }
+ 
+@@ -62,6 +65,7 @@
+         } else if (cap.capabilities & V4L2_CAP_VIDEO_CAPTURE) {
+                 use_mplane = false;
+         } else {
++                libmegapixels_close(camera);
+                 return NULL;
+         }
+         libmegapixels_close(camera);

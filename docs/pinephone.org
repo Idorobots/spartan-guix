@@ -316,6 +316,29 @@ settings at login.  =#:call-audio?= adds =callaudiod= to the private audio
 Shepherd, ordered after PipeWire's PulseAudio server and WirePlumber and stopped
 with the session.  End-to-end call audio still requires on-device validation.
 
+Session output is kept in =${XDG_STATE_HOME:-$HOME/.local/state}/phosh/session.log=.
+On the next login it is moved to =session.log.previous=, preserving a failed
+session across greetd's automatic relogin.  These are separate from greetd's
+daemon log and the audio supervisor log.  The X11-only XSettings autostart is
+masked on this Wayland-only compositor.
+
+=phosh-mobile-settings= supplies the top-panel cog's Phosh-specific panels.
+The standard device-panel shortcuts use the separately installed GNOME Settings.
+The Phosh routing patch is needed because the optional embedded GNOME Settings
+panels in Mobile Settings are disabled.  Mobile Settings 0.58 requires libadwaita
+>= 1.9; hosts pinned to an older Guix must supply that dependency.  The homelab
+PinePhone host selects 1.9 for this application only.
+Hosts can install GLib's split command-line output directly with =(list glib "bin")=
+to provide =gsettings=, =gdbus=, =gio=, =gapplication= and the other tools.
+The Maps variant keeps the upstream =gapplication= desktop launcher and corrects
+its D-Bus service to use the Guix runtime wrapper.  Display-dependent package
+tests use Guix's upstream =xvfb-run-for-tests= helper, and Mobile Settings runs
+only its unit suite during package builds.
+
+The eg25-manager service supplies =SSL_CERT_FILE= and =SSL_CERT_DIR= pointing at
+the system trust store under =/etc/ssl/certs=.  Guix's libcurl honors these
+variables, but a system daemon does not source the user's login profile.
+
 ** PipeWire audio
 
 =with-phosh= supplies PipeWire, WirePlumber and the =pipewire-pulse=
@@ -396,6 +419,23 @@ make check-pinephone-keyboard check-phone-apps-runtime
 
 On the PinePhone, verify both cameras, live preview, capture, saved images and
 responsiveness; the headless checks do not exercise camera hardware.
+
+Camera users need membership of =video= when using
+=pinephone-camera-service-type= from =(spartan services pinephone)=.  Its udev
+rule grants that group access to the PinePhone's =white:flash/flash_strobe=
+attribute; normal video-node permissions do not extend to sysfs.  Failed camera
+opens release partially acquired devices rather than reporting a spurious busy
+camera on retry.
+
+A small local-only regression check needs no camera or compositor.  From this
+channel checkout:
+
+#+begin_src sh
+guix shell -L modules gcc-toolchain -e '(@ (spartan packages phone-apps) libmegapixels)' -- \
+  sh -c 'out=$(mktemp); trap "rm -f $out" EXIT; gcc -Wall -Wextra tests/libmegapixels-open.c -o "$out" -lmegapixels && "$out"'
+#+end_src
+
+This is not a CI or image-build prerequisite.
 
 For declarative installation, import =(spartan packages phone-apps)= and add the
 desired package values to the host's =operating-system= packages or Guix Home

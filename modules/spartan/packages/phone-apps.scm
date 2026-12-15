@@ -3,6 +3,7 @@
 
 (define-module (spartan packages phone-apps)
   #:use-module ((gnu packages compression) #:select (xz zlib))
+  #:use-module ((gnu packages geo) #:select (gnome-maps))
   #:use-module ((gnu packages gnome) #:select (calls gnome-contacts))
   #:use-module ((gnu packages gnome-xyz) #:select (portfolio megapixels))
   #:use-module ((gnu packages glib) #:select (gobject-introspection python-pygobject))
@@ -25,7 +26,7 @@
   #:use-module (guix utils)
   #:use-module (spartan packages mobile-broadband)
   #:use-module ((spartan packages phosh) #:select (feedbackd-next))
-  #:export (chatty-mobile calls-mobile portfolio-mobile megapixels-mobile
+  #:export (chatty-mobile calls-mobile portfolio-mobile megapixels-mobile gnome-maps-mobile
             libmegapixels libdng)
   ;; Contacts needs no mobile-specific changes.  Re-export the original package
   ;; so a host can select all three applications from this module.
@@ -33,8 +34,8 @@
 
 (define (with-managed-test-display base)
   ;; The inherited pre-check phases leave Xvfb running with the build log open
-  ;; on builders without PID namespaces.  xvfb-run owns the display's lifetime
-  ;; on both test success and failure, and avoids a fixed display-number clash.
+  ;; on builders without PID namespaces.  Guix's xvfb-run helper owns the
+  ;; display's lifetime on both test success and failure.
   (package
     (inherit base)
     (native-inputs
@@ -56,7 +57,6 @@
                 (when tests?
                   (setenv "MESON_TESTTHREADS"
                           (if parallel-tests? (number->string (parallel-job-count)) "1"))
-                  ;; Preserve the standard Meson test options and timeout policy.
                   (apply invoke "xvfb-run" "-a" "meson" "test"
                          "--print-errorlogs" "-t" "0" test-options))))))))))
 
@@ -76,7 +76,23 @@
     ;; by Cairo itself.  It must be a runtime input for Portfolio's GI wrapper.
     (inputs
      (modify-inputs (package-inputs portfolio)
-       (append gobject-introspection)))))
+        (append gobject-introspection)))))
+
+(define gnome-maps-mobile
+  (package
+    (inherit gnome-maps)
+    (arguments
+     (substitute-keyword-arguments (package-arguments gnome-maps)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'glib-or-gtk-wrap 'fix-dbus-activation
+              (lambda _
+                ;; gapplication activates the D-Bus service.  That service must
+                ;; enter the GI/GSettings wrapper, not the share/gnome-maps script.
+                (substitute* (string-append #$output
+                                           "/share/dbus-1/services/org.gnome.Maps.service")
+                  (((string-append #$output "/share/gnome-maps/org.gnome.Maps"))
+                   (string-append #$output "/bin/gnome-maps")))))))))))
 
 (define libmegapixels
   (package
@@ -88,8 +104,12 @@
        (uri (git-reference
              (url "https://gitlab.com/megapixels-org/libmegapixels")
              (commit version)))
-       (file-name (git-file-name name version))
-       (sha256 (base32 "0mrpnx6p57xmp2paipjkxjp3x6bh32m528zazfnhdcy0aa66d1k1"))))
+        (file-name (git-file-name name version))
+        (sha256 (base32 "0mrpnx6p57xmp2paipjkxjp3x6bh32m528zazfnhdcy0aa66d1k1"))
+        (patches
+         (list (local-file
+                (canonicalize-path
+                 (search-path %load-path "spartan/patches/libmegapixels-open-cleanup.patch")))))))
     (build-system meson-build-system)
     (arguments (list #:configure-flags #~(list "--libdir=lib")))
     (native-inputs (list pkg-config))
@@ -134,7 +154,11 @@ camera profiles.  It includes tools for creating and inspecting raw images.")
              (url "https://gitlab.com/megapixels-org/Megapixels")
              (commit version)))
        (file-name (git-file-name name version))
-       (sha256 (base32 "1lgdvnlgmalns535rd51ldq5pgysq759p0cmb0j4bixpx1yvqwby"))))
+        (sha256 (base32 "1lgdvnlgmalns535rd51ldq5pgysq759p0cmb0j4bixpx1yvqwby"))
+        (patches
+         (list (local-file
+                (canonicalize-path
+                 (search-path %load-path "spartan/patches/megapixels-open-error.patch")))))))
     (native-inputs
      (modify-inputs (package-native-inputs megapixels)
        (append gperf)))

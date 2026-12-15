@@ -1,0 +1,22 @@
+Use the separately installed GNOME Settings for standard device panels.
+Phosh Mobile Settings is built without the optional embedded control-center;
+its Phosh-specific panels (including topbar and feedback) remain unchanged.
+
+--- a/src/util.c
++++ b/src/util.c
+@@ -948,6 +948,15 @@
+ 
+   g_return_if_fail (params != NULL);
+ 
++  if (mobile && (g_str_equal (panel, "wifi") ||
++                 g_str_equal (panel, "wwan") ||
++                 g_str_equal (panel, "bluetooth") ||
++                 g_str_equal (panel, "network") ||
++                 g_str_equal (panel, "sound") ||
++                 g_str_equal (panel, "online-accounts"))) {
++    mobile = FALSE;
++  }
++
+   if (mobile) {
+     info = g_desktop_app_info_new ("mobi.phosh.MobileSettings.desktop");
+     action = "set-panel";

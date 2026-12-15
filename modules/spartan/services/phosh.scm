@@ -18,6 +18,7 @@
   #:use-module (gnu system shadow)
   #:use-module ((gnu packages admin) #:select (shepherd-for-home))
   #:use-module (gnu packages bash)
+  #:use-module (gnu packages base)
   #:use-module (gnu packages fonts)
   #:use-module (gnu packages gl)
   #:use-module (gnu packages gnome)
@@ -75,7 +76,16 @@
    `(("autostart/pulseaudio.desktop"
       ,(plain-file "pulseaudio.desktop"
                    "[Desktop Entry]\nType=Application\nName=PulseAudio\nHidden=true\n"))
-     ("pulse/client.conf" ,(plain-file "client.conf" "autospawn = no\n")))))
+      ("pulse/client.conf" ,(plain-file "client.conf" "autospawn = no\n")))))
+
+(define %phosh-session-configuration
+  ;; Phoc deliberately has no Xwayland.  This X11-only autostart otherwise
+  ;; exits repeatedly and produces misleading session-component failures.
+  (file-union
+   "phosh-session-configuration"
+   `(("autostart/org.gnome.SettingsDaemon.XSettings.desktop"
+      ,(plain-file "org.gnome.SettingsDaemon.XSettings.desktop"
+                   "[Desktop Entry]\nType=Application\nName=XSettings\nHidden=true\n")))))
 
 (define %phosh-alsa-options
   ;; As in Guix Home's PipeWire service, resolve the ALSA plugins explicitly:
@@ -126,6 +136,7 @@
                     (usleep 100000)
                     (wait (- remaining 1))))
                 (let ((status (system* #$(file-append package "/bin/phosh-session"))))
+                  (format (current-error-port) "Phosh session exited with wait status ~s~%" status)
                   (or (status:exit-val status) 1)))
               (lambda ()
                 (when pid
@@ -150,13 +161,23 @@
        ;; The package/session manager selects GPU rendering and a session bus.
        ;; Source the Guix profile for session discovery and GSettings schemas.
        (execl #$(file-append bash "/bin/bash") "bash" "--login" "-c"
-              (string-append
-               ;; Set these after the login profile, which may set XDG paths.
-               "export XDG_CONFIG_DIRS=" #$%phosh-audio-configuration
+               (string-append
+                ;; greetd attaches session output to the VT, not its daemon
+                ;; log.  Keep the failed session across automatic relogin.
+                "umask 077\n"
+                "state=${XDG_STATE_HOME:-$HOME/.local/state}/phosh\n"
+                #$(file-append coreutils "/bin/mkdir") " -p \"$state\"\n"
+                "if test -f \"$state/session.log\"; then "
+                #$(file-append coreutils "/bin/mv")
+                " -f \"$state/session.log\" \"$state/session.log.previous\"; fi\n"
+                "exec >>\"$state/session.log\" 2>&1\n"
+                ;; Set these after the login profile, which may set XDG paths.
+                "export XDG_CONFIG_DIRS=" #$%phosh-session-configuration
+                ":" #$%phosh-audio-configuration
                ":\"${XDG_CONFIG_DIRS:-/etc/xdg}\"\n"
                "export PULSE_CLIENTCONFIG="
-               #$(file-append %phosh-audio-configuration "/pulse/client.conf") "\n"
-               "exec " #$(session-with-audio package call-audio?))))))
+                #$(file-append %phosh-audio-configuration "/pulse/client.conf") "\n"
+                "exec " #$(session-with-audio package call-audio?))))))
 
 (define* (with-phosh os #:key (autologin-user #f) (keyboard-model "ppkb")
                      (locked? #f) (on-screen-keyboard? #f) (call-audio? #f)

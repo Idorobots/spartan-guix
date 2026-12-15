@@ -1,0 +1,71 @@
+Release partially opened devices when opening a camera fails, so a failed flash
+open does not poison subsequent attempts with "Camera already opened".
+
+--- a/src/pipeline.c
++++ b/src/pipeline.c
+@@ -153,7 +153,8 @@ libmegapixels_open(libmegapixels_camera *camera)
+ 		camera->media_fd = open(camera->media_path, O_RDWR);
+ 		if (camera->media_fd < 0) {
+ 			log_error("Could not open %s: %s\n", camera->media_path, strerror(errno));
+-			return -1;
++			camera->media_fd = 0;
++			goto fail;
+ 		}
+ 	}
+ 
+@@ -161,7 +162,8 @@ libmegapixels_open(libmegapixels_camera *camera)
+ 		camera->sensor_fd = open(camera->sensor_path, O_RDWR);
+ 		if (camera->sensor_fd < 0) {
+ 			log_error("Could not open %s: %s\n", camera->sensor_path, strerror(errno));
+-			return -1;
++			camera->sensor_fd = 0;
++			goto fail;
+ 		}
+ 	}
+ 
+@@ -170,14 +172,16 @@ libmegapixels_open(libmegapixels_camera *camera)
+ 		camera->flash_fd = open(camera->flash_path, O_RDWR);
+ 		if (camera->flash_fd < 0) {
+ 			log_error("Could not open %s: %s\n", camera->flash_path, strerror(errno));
+-			return -1;
++			camera->flash_fd = 0;
++			goto fail;
+ 		}
+ 	}
+ 
+ 	camera->video_fd = open(camera->video_path, O_RDWR);
+ 	if (camera->video_fd < 0) {
+ 		log_error("Could not open %s: %s\n", camera->video_path, strerror(errno));
+-		return -1;
++		camera->video_fd = 0;
++		goto fail;
+ 	}
+ 
+ 	if (camera->lens_path) {
+@@ -184,7 +188,8 @@ libmegapixels_open(libmegapixels_camera *camera)
+ 		camera->lens_fd = open(camera->lens_path, O_RDWR);
+ 		if (camera->lens_fd < 0) {
+ 			log_error("Could not open %s: %s\n", camera->lens_path, strerror(errno));
+-			return -1;
++			camera->lens_fd = 0;
++			goto fail;
+ 		}
+ 	}
+ 
+@@ -196,11 +201,15 @@ libmegapixels_open(libmegapixels_camera *camera)
+ 	if (camera->media_fd > 0) {
+ 		int ret = load_entity_ids(camera);
+ 		if (ret < 0) {
+-			return ret;
++			goto fail;
+ 		}
+ 	}
+ 
+ 	return 0;
++
++fail:
++	libmegapixels_close(camera);
++	return -1;
+ }
+ 
+ void

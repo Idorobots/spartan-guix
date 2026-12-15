@@ -15,6 +15,7 @@
   #:use-module (gnu packages glib)
   #:use-module (gnu packages gnome)
   #:use-module (gnu packages gtk)
+  #:use-module (gnu packages gstreamer)
   #:use-module (gnu packages hunspell)
   #:use-module (gnu packages linux)
   #:use-module (gnu packages pciutils)
@@ -22,6 +23,7 @@
   #:use-module (gnu packages polkit)
   #:use-module (gnu packages pulseaudio)
   #:use-module (gnu packages python)
+  #:use-module (gnu packages serialization)
   #:use-module (gnu packages telephony)
   #:use-module (gnu packages wm)
   #:use-module (gnu packages xorg)
@@ -37,7 +39,7 @@
   #:use-module (guix utils)
   #:use-module (spartan packages mobile-broadband)
   #:export (phosh phosh-locked phosh-osk-stevia phoc phosh-session-manager qrcodegen
-            gmobile-next feedbackd-next polkit-next))
+            gmobile-next feedbackd-next polkit-next phosh-mobile-settings))
 
 (define qrcodegen
   (package
@@ -125,38 +127,50 @@ Phosh runtime dependency, independent of the headless PinePhone system.")
   (package
     (inherit polkit)
     (name "polkit-next")
-    (version "124")
+    (version "126")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://gitlab.freedesktop.org/polkit/polkit")
+             (url "https://github.com/polkit-org/polkit")
              (commit version)))
        (file-name (git-file-name "polkit" version))
-       (sha256 (base32 "0lrs16d3zifnrvjjypfj4q0bz16ym5r0ddhmzcbmflxs2bdldksm"))
+       (sha256 (base32 "1byjg0d4zv1i55hpl26j47y0m5wqfx7ysdb6n9433r7azxds0ak5"))
        (modules '((guix build utils)))
        (snippet
         '(begin
+           ;; Installation goes below the store prefix, but Guix assembles
+           ;; the system's actions AND rules under /etc/polkit-1 at runtime.
+           (substitute* "src/polkitbackend/meson.build"
+             (("'-DPACKAGE_SYSCONF_DIR=.*,")
+              "'-DPACKAGE_SYSCONF_DIR=\"/etc\"',"))
            (substitute* "src/polkitbackend/polkitbackendinteractiveauthority.c"
              (("PACKAGE_DATA_DIR \"/polkit-1/actions\"")
               "PACKAGE_SYSCONF_DIR \"/polkit-1/actions\""))
            (substitute* "meson.build"
              (("pk_sysconfdir = get_option\\('sysconfdir'\\)")
               "pk_sysconfdir = get_option('prefix') / 'etc'")
-             (("systemd_sysusers_dir = systemd_dep\\.get_pkgconfig_variable.*")
-              "systemd_sysusers_dir = '/usr/lib/sysusers.d'\n"))
+             (("config_data.set\\('HAVE_LIBSYSTEMD', enable_logind\\)")
+              "config_data.set('HAVE_LIBSYSTEMD', session_tracking == 'logind')")
+             (("systemdsystemunitdir = '/usr/lib/systemd/system'")
+              "systemdsystemunitdir = pk_prefix / 'lib/systemd/system'")
+             (("sysusers_dir = '/usr/lib/sysusers.d'")
+              "sysusers_dir = pk_prefix / 'lib/sysusers.d'")
+             (("tmpfiles_dir = '/usr/lib/tmpfiles.d'")
+              "tmpfiles_dir = pk_prefix / 'lib/tmpfiles.d'"))
            (substitute* "src/polkitagent/polkitagentsession.c"
              (("PACKAGE_PREFIX \"/lib/polkit-1/polkit-agent-helper-1\"")
               "\"/run/setuid-programs/polkit-agent-helper-1\""))))))
     (arguments
      (substitute-keyword-arguments (package-arguments polkit)
-       ((#:configure-flags flags #~'()) #~(cons "--libdir=lib" #$flags))
+       ((#:configure-flags flags #~'())
+        #~(cons* "--libdir=lib" "-Dsession_tracking=elogind" "-Dgettext=true"
+                 (delete "-Dsession_tracking=libelogind" #$flags)))
        ((#:phases phases)
         #~(modify-phases #$phases
             (replace 'patch-bash
               (lambda _
-                (substitute* (list "subprojects/mocklibc-1.0/bin/mocklibc"
-                                   "../source/test/data/etc/passwd"
+                (substitute* (list "../source/test/data/etc/passwd"
                                    "../source/test/data/etc/polkit-1/rules.d/10-testing.rules")
                   (("/bin/(bash|false|true)" _ command) (which command)))))))))))
 
@@ -389,7 +403,11 @@ schemas for Phosh without installing the GNOME Shell session or executable.")
              (url "https://gitlab.gnome.org/World/Phosh/phosh")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
-        (sha256 (base32 "0rbymywn133awmwhnhwkjszf685g6h63brkqwxzc57i60wj3g8zn"))))
+        (sha256 (base32 "0rbymywn133awmwhnhwkjszf685g6h63brkqwxzc57i60wj3g8zn"))
+        (patches
+         (list (local-file
+                (canonicalize-path
+                 (search-path %load-path "spartan/patches/phosh-external-settings-panels.patch")))))))
     (build-system meson-build-system)
     (arguments
      (list
@@ -446,6 +464,106 @@ schemas for Phosh without installing the GNOME Shell session or executable.")
 with a lock screen, notifications and adaptive application support.  It runs
 on the Phoc compositor.  Install a session service separately to start it.")
     (home-page "https://gitlab.gnome.org/World/Phosh/phosh")
+    (license license:gpl3+)))
+
+(define libcellbroadcast
+  (package
+    (name "libcellbroadcast")
+    (version "0.0.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://gitlab.freedesktop.org/devrtz/cellbroadcastd.git")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256 (base32 "1mjvdn2nwjwy751kky7jml1idilsz2sp3d3jvkn5mcbq5sh4rkxf"))))
+    (build-system meson-build-system)
+    (arguments
+     (list
+      #:configure-flags #~(list "--libdir=lib" "--wrap-mode=nodownload"
+                                "-Ddaemon=false" "-Dintrospection=disabled")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'prepare-subprojects
+            (lambda _
+              (copy-recursively #+gvdb-source "subprojects/gvdb")
+              ;; Upstream assumes daemon tests are always built.  Keep the
+              ;; library's init test without enabling the optional daemon.
+              (substitute* "tests/meson.build"
+                (("cbd_test_sources =") "if get_option('daemon')\ncbd_test_sources =")
+                (("test = 'lcb-init'") "endif\n\ntest = 'lcb-init'")))))))
+    (native-inputs (list gettext-minimal `(,glib "bin") pkg-config dbus))
+    (inputs (list gmobile-next mobile-broadband-provider-info modem-manager-next))
+    (home-page "https://gitlab.freedesktop.org/devrtz/cellbroadcastd")
+    (synopsis "Cell broadcast message library")
+    (description "This library exposes cell broadcast messages and preferences
+to mobile applications.  This package does not install or start the daemon.")
+    (license license:gpl3+)))
+
+(define phosh-mobile-settings
+  (package
+    (name "phosh-mobile-settings")
+    (version "0.58.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://gitlab.gnome.org/World/Phosh/phosh-mobile-settings")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256 (base32 "1nhvkhxv9l4xlb6gmhx07nzsqsfvv5zmp8dmr60wnyfkl9j61qbi"))))
+    (build-system meson-build-system)
+    (arguments
+     (list
+      #:glib-or-gtk? #t
+      #:configure-flags
+      #~(list "--libdir=lib" "--wrap-mode=nodownload" "-Dgcc-panels=false"
+              "-Dgcc-po=false" "-Dintrospection=false")
+      ;; Keep package checks to upstream's quick unit suite.  Compositor/D-Bus
+      ;; activation is a local sanity check, not another CI prerequisite.
+      #:test-options #~(list "--suite" "unit")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'unpack 'prepare-subprojects
+            (lambda _
+              (copy-recursively #+gvc-source "subprojects/gvc")
+              (substitute* "meson.build"
+                (("datadir / 'phosh-osk-stevia' / 'layouts.json'")
+                 (string-append "'" #$(file-append phosh-osk-stevia
+                                                  "/share/phosh-osk-stevia/layouts.json") "'"))
+                (("datadir / 'phosh-osk-stevia' / 'completers'")
+                 (string-append "'" #$(file-append phosh-osk-stevia
+                                                  "/share/phosh-osk-stevia/completers") "'"))
+                (("datadir / 'phosh' / 'plugins' / 'icons'")
+                 (string-append "'" #$(file-append phosh "/share/phosh/plugins/icons") "'"))
+                (("gtk_update_icon_cache: true") "gtk_update_icon_cache: false")
+                (("update_desktop_database: true") "update_desktop_database: false"))))
+          (replace 'check
+            (lambda* (#:key tests? test-options #:allow-other-keys)
+              (when tests?
+                (setenv "HOME" (getcwd))
+                (setenv "GSETTINGS_BACKEND" "memory")
+                (apply invoke "xvfb-run" "-a" "dbus-run-session" "--"
+                       "meson" "test" "--print-errorlogs" test-options))))
+          (add-after 'glib-or-gtk-wrap 'wrap-gstreamer
+            (lambda _
+              (wrap-program (string-append #$output "/bin/phosh-mobile-settings")
+                `("GST_PLUGIN_SYSTEM_PATH" prefix (,(getenv "GST_PLUGIN_SYSTEM_PATH")))))))))
+    (native-inputs
+     (list gettext-minimal `(,glib "bin") gobject-introspection pkg-config
+           wayland-protocols xvfb-run-for-tests dbus))
+    (inputs
+     (list accountsservice dconf feedbackd-next glib gmobile-next gnome-desktop
+           gstreamer gst-plugins-base gst-plugins-good
+           gsound gtk json-glib libadwaita libcellbroadcast
+           libportal (list lm-sensors "lib") network-manager phoc phosh phosh-osk-stevia polkit-next
+           pulseaudio wayland libyaml))
+    (home-page "https://gitlab.gnome.org/World/Phosh/phosh-mobile-settings")
+    (synopsis "Mobile settings panels for Phosh")
+    (description "Phosh Mobile Settings provides the shell's top-bar, lock-screen,
+keyboard, feedback and application preferences, including its D-Bus panel
+activation interface.  Standard device panels use the separate GNOME Settings.")
     (license license:gpl3+)))
 
 (define phosh-locked

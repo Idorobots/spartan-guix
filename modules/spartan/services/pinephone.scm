@@ -2,11 +2,32 @@
   #:use-module (gnu services)
   #:use-module (gnu services base)
   #:use-module (gnu services shepherd)
+  #:use-module (gnu packages base)
   #:use-module (guix gexp)
   #:use-module (guix records)
   #:use-module (spartan packages pinephone)
   #:export (eg25-manager-configuration eg25-manager-configuration?
-            eg25-manager-service-type))
+            eg25-manager-service-type pinephone-camera-service-type))
+
+(define pinephone-camera-service-type
+  (service-type
+    (name 'pinephone-camera)
+    (extensions
+     (list
+      (service-extension
+       udev-service-type
+       (const
+        (list
+         (file->udev-rule
+          "90-pinephone-camera.rules"
+          (mixed-text-file
+           "90-pinephone-camera.rules"
+           "ACTION==\"add|change\", SUBSYSTEM==\"leds\", KERNEL==\"white:flash\", "
+           "TEST==\"flash_strobe\", RUN+=\"" (file-append coreutils "/bin/chgrp")
+           " video /sys%p/flash_strobe\", RUN+=\"" (file-append coreutils "/bin/chmod")
+           " 0660 /sys%p/flash_strobe\"\n")))))))
+    (default-value #f)
+    (description "Allow video-group camera users to control the PinePhone flash.")))
 
 (define-record-type* <eg25-manager-configuration>
   eg25-manager-configuration make-eg25-manager-configuration
@@ -24,9 +45,15 @@
        (provision '(eg25-manager))
        (requirement '(user-processes udev dbus-system elogind))
        (start #~(make-forkexec-constructor
-                 (list #$(file-append package "/bin/eg25-manager")
-                       #$@(if file (list "--config" file) '()))
-                 #:log-file "/var/log/eg25-manager.log"))
+                  (list #$(file-append package "/bin/eg25-manager")
+                        #$@(if file (list "--config" file) '()))
+                  ;; Guix's libcurl honors these, but a system daemon does not
+                  ;; source the login profile that sets them for users.
+                  #:environment-variables
+                  (cons* "SSL_CERT_DIR=/etc/ssl/certs"
+                         "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
+                         (default-environment-variables))
+                  #:log-file "/var/log/eg25-manager.log"))
        ;; SIGTERM triggers the upstream modem shutdown sequence (up to 30s).
        (stop #~(make-kill-destructor #:grace-period 40))))))
 

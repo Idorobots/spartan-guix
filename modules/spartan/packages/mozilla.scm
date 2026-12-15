@@ -264,11 +264,6 @@ browser chrome, menus and settings pages to narrow touchscreens.")
                   (chmod launcher #o755)
                   (delete-file (string-append #$output "/bin/firefox"))
                   (symlink launcher (string-append #$output "/bin/firefox"))
-                  ;; Phosh tracks StartupNotify launches until the application
-                  ;; completes the protocol.  This upstream archive can leave
-                  ;; that splash covering an already mapped Firefox window.
-                  (substitute* (string-append #$output "/share/applications/firefox.desktop")
-                    (("StartupNotify=true") "StartupNotify=false"))
                   (call-with-output-file (string-append directory "/distribution/policies.json")
                     (lambda (port)
                       (display "{\"policies\":{\"DisableAppUpdate\":true,\"OverrideFirstRunPage\":\"\",\"OverridePostUpdatePage\":\"\"}}\n" port)))

@@ -152,6 +152,19 @@
 
 (with-store store
   (parameterize ((%graft? #f))
+    (let* ((extension (car (service-type-extensions pinephone-camera-service-type)))
+           (rule (car ((service-extension-compute extension) #f)))
+           (drv (run-with-store store (lower-object rule))))
+      (build-derivations store (list drv))
+      (let ((text (call-with-input-file
+                      (string-append (derivation->output-path drv)
+                                     "/lib/udev/rules.d/90-pinephone-camera.rules")
+                    get-string-all)))
+        (test-assert "camera flash rule lowers with real helpers and group-only access"
+          (every (lambda (fragment) (string-contains text fragment))
+                 '("SUBSYSTEM==\"leds\"" "KERNEL==\"white:flash\""
+                   "/bin/chgrp video /sys%p/flash_strobe"
+                   "/bin/chmod 0660 /sys%p/flash_strobe")))))
     (let* ((keymap (keyboard-layout->console-keymap
                     (operating-system-keyboard-layout pinephone-barebones-os)))
            (drv (run-with-store store (lower-object keymap))))
