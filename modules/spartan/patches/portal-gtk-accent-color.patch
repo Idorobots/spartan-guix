@@ -1,0 +1,67 @@
+Expose GNOME's selected accent color through the standard appearance portal.
+
+Libadwaita reads accent colors from org.freedesktop.appearance, not the raw
+GNOME namespace. Keep Read, ReadAll and SettingChanged consistent.
+
+--- a/src/settings.c
++++ b/src/settings.c
+@@ -103,6 +103,36 @@
+   return g_variant_new_uint32 (color_scheme);
+ }
+ 
++static GVariant *
++get_accent_color (void)
++{
++  SettingsBundle *bundle = g_hash_table_lookup (settings, "org.gnome.desktop.interface");
++  g_autofree char *name = NULL;
++  static const struct { const char *name; guint32 rgb; } colors[] = {
++    { "blue", 0x3584e4 }, { "teal", 0x2190a4 },
++    { "green", 0x3a944a }, { "yellow", 0xc88800 },
++    { "orange", 0xed5b00 }, { "red", 0xe62d42 },
++    { "pink", 0xd56199 }, { "purple", 0x9141ac },
++    { "slate", 0x6f8396 }
++  };
++  guint32 rgb = 0x3584e4;
++
++  if (!bundle || !g_settings_schema_has_key (bundle->schema, "accent-color"))
++    return g_variant_new ("(ddd)", -1.0, -1.0, -1.0);
++
++  name = g_settings_get_string (bundle->settings, "accent-color");
++  for (gsize i = 0; i < G_N_ELEMENTS (colors); i++)
++    if (g_str_equal (name, colors[i].name))
++      {
++        rgb = colors[i].rgb;
++        break;
++      }
++  return g_variant_new ("(ddd)",
++                        ((rgb >> 16) & 0xff) / 255.0,
++                        ((rgb >> 8) & 0xff) / 255.0,
++                        (rgb & 0xff) / 255.0);
++}
++
+ static GVariant *
+ get_contrast_value ()
+ {
+@@ -171,3 +201,4 @@
+       g_variant_dict_insert_value (&dict, "color-scheme", get_color_scheme ());
+       g_variant_dict_insert_value (&dict, "contrast", get_contrast_value ());
++      g_variant_dict_insert_value (&dict, "accent-color", get_accent_color ());
+ 
+@@ -216,2 +247,8 @@
++      else if (strcmp (arg_key, "accent-color") == 0)
++        {
++          g_dbus_method_invocation_return_value (invocation,
++                                                 g_variant_new ("(v)", get_accent_color ()));
++          return TRUE;
++        }
+     }
+   else if (strcmp (arg_namespace, "org.gnome.desktop.interface") == 0 &&
+@@ -287,3 +324,8 @@
++  if (strcmp (user_data->namespace, "org.gnome.desktop.interface") == 0 &&
++      strcmp (key, "accent-color") == 0)
++    xdp_impl_settings_emit_setting_changed (user_data->self,
++                                            "org.freedesktop.appearance", key,
++                                            g_variant_new ("v", get_accent_color ()));
+   if (strcmp (user_data->namespace, "org.gnome.desktop.a11y.interface") == 0 &&
+       strcmp (key, "high-contrast") == 0 &&
+       g_variant_is_of_type (new_value, G_VARIANT_TYPE_BOOLEAN))

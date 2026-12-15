@@ -40,7 +40,7 @@
   #:use-module (spartan packages mobile-broadband)
   #:export (phosh phosh-locked phosh-osk-stevia phoc phosh-session-manager qrcodegen
             gmobile-next feedbackd-next gardenhostd-with-chassis
-            polkit-next phosh-mobile-settings))
+            polkit-next phosh-mobile-settings cellbroadcastd))
 
 (define qrcodegen
   (package
@@ -525,6 +525,23 @@ on the Phoc compositor.  Install a session service separately to start it.")
     (description "This library exposes cell broadcast messages and preferences
 to mobile applications.  This package does not install or start the daemon.")
     (license license:gpl3+)))
+
+(define cellbroadcastd
+  ;; The settings panel is only a client. Keep reception running throughout
+  ;; the graphical session, including before the panel has ever been opened.
+  (package
+    (inherit libcellbroadcast)
+    (name "cellbroadcastd")
+    (arguments
+     (substitute-keyword-arguments (package-arguments libcellbroadcast)
+       ((#:glib-or-gtk? _ #f) #t)
+       ((#:configure-flags flags)
+        #~(cons "-Ddaemon=true" (delete "-Ddaemon=false" #$flags)))))
+    (synopsis "Receive and store cellular emergency alerts")
+    (description "This package includes the cell broadcast daemon and its
+session D-Bus interface for receiving and storing emergency alerts through
+ModemManager. Start it with the graphical session to receive alerts even when
+the settings panel has not been opened.")))
 
 (define phosh-mobile-settings
   (package

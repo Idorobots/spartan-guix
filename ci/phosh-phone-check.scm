@@ -1,7 +1,64 @@
 ;; Locked startup integration check; no PinePhone hardware or private PIN.
 (use-modules (gnu packages base) (gnu packages glib)
-             (guix gexp) (guix modules)
-             (spartan packages phosh) (spartan services phosh))
+              (gnu services dbus)
+              (guix gexp) (guix modules)
+              (spartan packages phosh) (spartan services phosh)
+              ((spartan packages phone-apps) #:select (geoclue-mobile)))
+
+(define location-runtime
+  (wrapped-dbus-service
+   geoclue-mobile "libexec/geoclue"
+   `(("GEOCLUE_CONFIG_FILE"
+      ,(plain-file "geoclue-check.conf"
+                   "[agent]\nwhitelist=sm.puri.Phosh\n[wifi]\nenable=false\n[3g]\nenable=false\n[cdma]\nenable=false\n[modem-gps]\nenable=false\n[network-nmea]\nenable=false\n[compass]\nenable=false\n[static-source]\nenable=false\n")))))
+
+(define location-bus-config
+  ;; Only the retained GeoClue policy allows calls to the daemon here. A
+  ;; permissive dbus-run-session alone would hide the missing policy directory.
+  (mixed-text-file
+   "geoclue-check-bus.conf"
+   "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>\n"
+   "<policy context=\"default\"><allow user=\"*\"/>"
+   "<allow own=\"org.freedesktop.GeoClue2\"/>"
+   "<deny send_type=\"method_call\"/><allow send_destination=\"org.freedesktop.DBus\"/>"
+   "<allow send_type=\"method_return\"/><allow send_type=\"error\"/>"
+   "<allow receive_sender=\"*\"/></policy>\n"
+   "<includedir>" location-runtime "/etc/dbus-1/system.d</includedir></busconfig>\n"))
+
+(define location-controller
+  (program-file
+   "phosh-location-controller"
+   #~(begin
+       (setenv "DBUS_SYSTEM_BUS_ADDRESS" (getenv "DBUS_SESSION_BUS_ADDRESS"))
+       ;; Execute the generated Guix wrapper, not the daemon directly.
+       (use-modules (ice-9 popen) (ice-9 textual-ports) (ice-9 regex))
+       (let* ((service (call-with-input-file
+                          #$(file-append location-runtime
+                                         "/share/dbus-1/system-services/org.freedesktop.GeoClue2.service")
+                        get-string-all))
+              (exec (match:substring (string-match "Exec=([^\n]+)" service) 1))
+              (daemon (primitive-fork)))
+         (when (zero? daemon) (execl exec exec))
+         (dynamic-wind
+           (const #t)
+           (lambda ()
+             (let wait ((remaining 50))
+               (let* ((port (open-pipe* OPEN_READ (string-append #$glib:bin "/bin/gdbus")
+                                       "call" "--system" "--timeout=2"
+                                       "--dest" "org.freedesktop.GeoClue2"
+                                       "--object-path" "/org/freedesktop/GeoClue2/Manager"
+                                       "--method" "org.freedesktop.DBus.Properties.GetAll"
+                                       "org.freedesktop.GeoClue2.Manager"))
+                      (text (get-string-all port))
+                      (status (close-pipe port)))
+                 (unless (and (zero? status) (string-contains text "AvailableAccuracyLevel"))
+                   (when (zero? remaining) (error "GeoClue wrapper/policy rejects client calls"))
+                   (usleep 100000)
+                   (wait (- remaining 1)))))
+             (display "GeoClue wrapper retains bus policy and serves client requests.\n"))
+           (lambda ()
+             (false-if-exception (kill daemon SIGTERM))
+             (waitpid daemon)))))))
 
 (define session-config
   (file-union
@@ -21,6 +78,19 @@
        (use-modules (ice-9 popen) (ice-9 textual-ports))
        ;; An isolated bus stands in for the system bus; no root or host daemon.
        (setenv "DBUS_SYSTEM_BUS_ADDRESS" (getenv "DBUS_SESSION_BUS_ADDRESS"))
+       (setenv "XDG_DATA_DIRS" #$(file-append cellbroadcastd "/share"))
+       ;; As Mobile Settings does, activate the session service and read its
+       ;; modem capability. Without hardware the correct capability is false.
+       (let* ((port (open-pipe* OPEN_READ (string-append #$glib:bin "/bin/gdbus")
+                               "call" "--session" "--timeout=5"
+                               "--dest" "org.freedesktop.cbd"
+                               "--object-path" "/org/freedesktop/cbd"
+                               "--method" "org.freedesktop.DBus.Properties.Get"
+                               "org.freedesktop.cbd" "CbsSupported"))
+              (text (get-string-all port))
+              (status (close-pipe port)))
+         (unless (and (zero? status) (string-contains text "false"))
+           (error "Cell broadcast session service failed" text)))
        (setenv "GARDENHOSTD_ETC_MACHINE_INFO" (string-append (getcwd) "/machine-info"))
        (setenv "GARDENHOSTD_ETC_HOSTNAME" (string-append (getcwd) "/hostname"))
        (define (metadata text)
@@ -131,7 +201,13 @@
      (setenv "WLR_HEADLESS_OUTPUTS" "1")
      (setenv "PATH" (string-append #$(file-append dbus "/bin") ":"
                                   #$(file-append coreutils "/bin")))
+     (unless (zero? (system* #$(file-append coreutils "/bin/timeout") "--kill-after=3" "20"
+                            #$(file-append dbus "/bin/dbus-run-session")
+                            (string-append "--config-file=" #$location-bus-config) "--"
+                            #$location-controller))
+       (error "GeoClue bus policy integration failed"))
      ;; Exercise the installed hostname1 daemon used by GSD's chassis query.
+     (setenv "XDG_DATA_DIRS" #$(file-append cellbroadcastd "/share"))
      (unless (zero? (system* #$(file-append coreutils "/bin/timeout") "--kill-after=3" "20"
                             #$(file-append dbus "/bin/dbus-run-session") "--"
                             #$platform-controller))
@@ -178,4 +254,4 @@
          (error "Locked shell integration failed" status)))
      (call-with-output-file (string-append #$output "/result")
        (lambda (port)
-         (display "Handset chassis, feedback LED permissions, locked startup and session OSK toggle checks passed.\n" port)))))
+         (display "GeoClue bus policy, cell broadcasts, handset chassis, LED permissions, locked startup and OSK checks passed.\n" port)))))

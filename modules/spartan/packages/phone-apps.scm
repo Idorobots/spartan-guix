@@ -3,8 +3,9 @@
 
 (define-module (spartan packages phone-apps)
   #:use-module ((gnu packages compression) #:select (xz zlib))
+  #:use-module ((gnu packages freedesktop) #:select (xdg-desktop-portal-gtk))
   #:use-module ((gnu packages geo) #:select (gnome-maps))
-  #:use-module ((gnu packages gnome) #:select (calls gnome-contacts))
+  #:use-module ((gnu packages gnome) #:select (calls gnome-contacts gnome-control-center geoclue))
   #:use-module ((gnu packages gnome-xyz) #:select (portfolio megapixels))
   #:use-module ((gnu packages glib) #:select (gobject-introspection python-pygobject))
   #:use-module ((gnu packages gperf) #:select (gperf))
@@ -27,6 +28,7 @@
   #:use-module (spartan packages mobile-broadband)
   #:use-module ((spartan packages phosh) #:select (feedbackd-next))
   #:export (chatty-mobile calls-mobile portfolio-mobile megapixels-mobile gnome-maps-mobile
+            gnome-control-center-mobile geoclue-mobile xdg-desktop-portal-gtk-mobile
             libmegapixels libdng)
   ;; Contacts needs no mobile-specific changes.  Re-export the original package
   ;; so a host can select all three applications from this module.
@@ -93,6 +95,61 @@
                                            "/share/dbus-1/services/org.gnome.Maps.service")
                   (((string-append #$output "/share/gnome-maps/org.gnome.Maps"))
                    (string-append #$output "/bin/gnome-maps")))))))))))
+
+(define gnome-control-center-mobile
+  (package
+    (inherit gnome-control-center)
+    (native-inputs
+     (modify-inputs (package-native-inputs gnome-control-center)
+       (append xvfb-run-for-tests)))
+    (inputs
+     (modify-inputs (package-inputs gnome-control-center)
+       (append gstreamer gst-plugins-base gst-plugins-good)))
+    (arguments
+     (substitute-keyword-arguments (package-arguments gnome-control-center)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (replace 'check
+              (lambda* (#:key tests? test-options #:allow-other-keys)
+                (when tests?
+                  (setenv "HOME" (getcwd))
+                  (setenv "DBUS_FATAL_WARNINGS" "0")
+                  (setenv "NO_AT_BRIDGE" "1")
+                  (setenv "XDG_RUNTIME_DIR" (string-append (getcwd) "/test-runtime"))
+                  (mkdir (getenv "XDG_RUNTIME_DIR") #o700)
+                  (apply invoke "xvfb-run" "-a" "dbus-run-session" "--"
+                         "meson" "test" "--print-errorlogs" test-options))))
+            (add-after 'glib-or-gtk-wrap 'wrap-gstreamer
+              (lambda _
+                ;; Mouse/touchpad illustrations construct GstPlay/playbin3.
+                ;; Without its runtime plugins, opening the panel traps.
+                (wrap-program (string-append #$output "/bin/gnome-control-center")
+                  `("GST_PLUGIN_SYSTEM_PATH" prefix (,(getenv "GST_PLUGIN_SYSTEM_PATH"))))))))))))
+
+(define geoclue-mobile
+  (package
+    (inherit geoclue)
+    (arguments
+     (substitute-keyword-arguments (package-arguments geoclue)
+       ((#:configure-flags flags #~'())
+        ;; wrapped-dbus-service retains /etc, but not /share/dbus-1/system.d.
+        ;; Keep the daemon's bus ownership/call policy in the retained tree.
+        #~(cons* "--libdir=lib"
+                 (string-append "-Ddbus-sys-dir=" #$output "/etc/dbus-1/system.d")
+                 #$flags))))))
+
+(define xdg-desktop-portal-gtk-mobile
+  (package
+    (inherit xdg-desktop-portal-gtk)
+    (source
+     (origin
+       (inherit (package-source xdg-desktop-portal-gtk))
+       (patches
+        (append (origin-patches (package-source xdg-desktop-portal-gtk))
+                (list (local-file
+                       (canonicalize-path
+                        (search-path %load-path
+                                     "spartan/patches/portal-gtk-accent-color.patch"))))))))))
 
 (define libmegapixels
   (package

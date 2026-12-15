@@ -2,16 +2,29 @@
              (gnu packages commencement)
              (gnu packages glib)
              (gnu packages gtk)
+             ((gnu packages gnome) #:select (dconf libadwaita gsettings-desktop-schemas))
              (gnu packages python)
+             (gnu packages textutils)
              (gnu packages xorg)
              (guix gexp)
              (guix packages)
              (guix utils)
-             (spartan packages phone-apps))
+             (spartan packages phone-apps)
+             ((spartan packages phosh) #:select (phoc)))
 
 (define python-directory
   (string-append "/lib/python" (version-major+minor (package-version python))
                  "/site-packages"))
+
+(define mouse-controller
+  (program-file
+   "mouse-panel-runtime-check"
+   #~(let ((status (system* #$(file-append coreutils "/bin/timeout") "--kill-after=2" "6"
+                           #$(file-append gnome-control-center-mobile "/bin/gnome-control-center")
+                           "-v" "mouse")))
+       (unless (equal? 124 (status:exit-val status))
+         (error "Mouse panel exited before the runtime timeout" status))
+       (display "Mouse panel stayed running.\n"))))
 
 (computed-file
  "phone-apps-runtime-check"
@@ -32,14 +45,19 @@
      (unless (zero? (system* #$(file-append gcc-toolchain "/bin/gcc")
                             "-I" #$(file-append (package-source megapixels-mobile) "/src")
                             "-I" #$(file-append libdng "/include")
-                            "-I" #$(file-append libmegapixels "/include")
-                            "-DSYSCONFDIR=\"etc\""
-                            (string-append "-DDATADIR=\"" #$megapixels-mobile "/share\"")
+                             "-I" #$(file-append libmegapixels "/include")
+                             "-I" #$(file-append libconfig "/include")
+                             "-DSYSCONFDIR=\"etc\""
+                             (string-append "-DDATADIR=\"" #$megapixels-mobile "/share\"")
+                             (string-append "-DCAMERA_CONFIG=\"" #$libmegapixels
+                                            "/share/megapixels/config/pine64,pinephone.conf\"")
                             #$(file-append (package-source megapixels-mobile) "/src/dcp.c")
                             #$(local-file "../tests/megapixels-calibration.c")
-                            "-L" #$(file-append libdng "/lib")
-                            (string-append "-Wl,-rpath," #$libdng "/lib")
-                            "-ldng" "-o" "calibration-check"))
+                             "-L" #$(file-append libdng "/lib")
+                             "-L" #$(file-append libconfig "/lib")
+                             (string-append "-Wl,-rpath," #$libdng "/lib")
+                             (string-append "-Wl,-rpath," #$libconfig "/lib")
+                             "-ldng" "-lconfig" "-o" "calibration-check"))
        (error "Megapixels calibration regression failed to compile"))
      (unless (zero? (system* "./calibration-check"))
        (error "Megapixels cannot find or load its installed camera profiles"))
@@ -84,10 +102,54 @@
                                             "/share/megapixels/postprocess.sh")
                              "burst" "capture" "0"))
         (error "Megapixels postprocessor failed"))
-      (unless (and (not (file-exists? "burst"))
+       (unless (and (not (file-exists? "burst"))
                    (string=? (call-with-input-file "capture.jpg" get-string-all)
                              "camera-frame"))
-        (error "Megapixels postprocessor did not preserve the capture"))
+         (error "Megapixels postprocessor did not preserve the capture"))
+     ;; Read and change the accent through the real frontend/backend portal,
+     ;; including a libadwaita client that must follow live selection changes.
+     (setenv "GI_TYPELIB_PATH"
+             (string-append #$(file-append libadwaita "/lib/girepository-1.0") ":"
+                            (getenv "GI_TYPELIB_PATH")))
+     (setenv "GSETTINGS_BACKEND" "dconf")
+     (setenv "GSETTINGS_SCHEMA_DIR" #$(file-append gsettings-desktop-schemas "/share/glib-2.0/schemas"))
+     (setenv "GIO_EXTRA_MODULES" #$(file-append dconf "/lib/gio/modules"))
+     (setenv "XDG_CURRENT_DESKTOP" "Phosh:GNOME")
+     (setenv "XDG_DATA_DIRS"
+             (string-join (list #$(file-append xdg-desktop-portal-gtk-mobile "/share")
+                                #$(file-append (@ (gnu packages freedesktop) xdg-desktop-portal) "/share")
+                                #$(file-append dconf "/share")) ":"))
+     (unless (zero? (system* #$(file-append xvfb-run-for-tests "/bin/xvfb-run") "-a"
+                            #$(file-append dbus "/bin/dbus-run-session")
+                            (string-append "--dbus-daemon=" #$(file-append dbus "/bin/dbus-daemon")) "--"
+                            #$(file-append python "/bin/python3")
+                            #$(local-file "portal-accent-check.py")
+                            #$(file-append xdg-desktop-portal-gtk-mobile "/libexec/xdg-desktop-portal-gtk")
+                            #$(file-append (@ (gnu packages freedesktop) xdg-desktop-portal)
+                                           "/libexec/xdg-desktop-portal")))
+       (error "Accent color portal integration failed"))
+     (setenv "GSETTINGS_BACKEND" "memory")
+     (unsetenv "GSETTINGS_SCHEMA_DIR")
+     (setenv "GDK_BACKEND" "wayland")
+     (setenv "XDG_SESSION_TYPE" "wayland")
+     (setenv "GSK_RENDERER" "cairo")
+     (setenv "WLR_BACKENDS" "headless")
+     (setenv "WLR_RENDERER" "pixman")
+     (setenv "WLR_HEADLESS_OUTPUTS" "1")
+     (let* ((log (string-append #$output "/mouse-panel.log"))
+            (status
+             (with-output-to-file log
+               (lambda ()
+                 (parameterize ((current-error-port (current-output-port)))
+                   (system* #$(file-append coreutils "/bin/timeout") "--kill-after=2" "20"
+                            #$(file-append dbus "/bin/dbus-run-session")
+                            (string-append "--dbus-daemon=" #$(file-append dbus "/bin/dbus-daemon")) "--"
+                            #$(file-append phoc "/bin/phoc") "-E" #$mouse-controller))))))
+       (unless (and (zero? status)
+                    (string-contains (call-with-input-file log get-string-all)
+                                     "Mouse panel stayed running."))
+         (display (call-with-input-file log get-string-all))
+         (error "GNOME Settings mouse panel failed")))
      (call-with-output-file (string-append #$output "/result")
         (lambda (port)
-          (display "Portfolio import, software GL and Megapixels postprocessing checks passed.\n" port)))))
+           (display "Camera calibration, Portfolio, software GL, postprocessing, accent portal and mouse panel checks passed.\n" port)))))
