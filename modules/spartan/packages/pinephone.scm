@@ -36,6 +36,9 @@
     ("CONFIG_MMC_BLOCK" . #t)
     ("CONFIG_MMC_SUNXI" . #t)
     ("CONFIG_EXT4_FS" . #t)
+    ;; Guix grants ping CAP_NET_RAW on /run/privileged/bin/ping.  With /run
+    ;; on the ext4 root, security.capability xattrs require this option.
+    ("CONFIG_EXT4_FS_SECURITY" . #t)
     ("CONFIG_VFAT_FS" . #t)
     ("CONFIG_SERIAL_8250_CONSOLE" . #t)
     ("CONFIG_SERIAL_8250_DW" . #t)
