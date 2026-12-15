@@ -166,10 +166,15 @@ respect the package's effective output system."
 (define (with-build-policy os policy)
   "Attach POLICY and route OS packages, firmware, kernel and service packages.
 Reapplying a policy replaces the old policy rather than composing board fixes."
-  (define (rewrite p)
-    (let ((selected (build-policy-package policy p)))
-      ((build-policy-prepare policy) (list selected) (build-policy-system policy))
-      selected))
+  (define (rewrite item)
+    ;; System profiles also accept (package "output") entries.  Transform the
+    ;; package while preserving the requested output rather than wrapping it in
+    ;; an additional package just to make it pass through the board policy.
+    (if (pair? item)
+        (cons (rewrite (car item)) (cdr item))
+        (let ((selected (build-policy-package policy item)))
+          ((build-policy-prepare policy) (list selected) (build-policy-system policy))
+          selected)))
   ;; TODO: Replace service-specific cases with policy-aware output boundaries:
   ;; select profile packages before manifest construction so propagated inputs
   ;; and search paths agree, and route script/configuration package references

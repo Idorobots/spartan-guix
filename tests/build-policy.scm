@@ -14,6 +14,7 @@
              (guix grafts)
              (guix monads)
              (guix packages)
+             (guix profiles)
              (guix store)
              (guix utils)
              (spartan packages build-fixes)
@@ -336,6 +337,26 @@
                      (bag-name (package->bag selected "aarch64-linux" #f #:graft? #f)))
            (string=? "forced-target-scope-1"
                      (bag-name (package->bag selected "x86_64-linux" #f #:graft? #f))))))
+
+  (test-assert "OS policy preserves split package outputs in profiles and image conversion"
+    (let* ((base (package (inherit (fixture "split-profile-output"))
+                   (outputs '("out" "bin"))))
+           (policy (make-build-policy #:system "armhf-linux"))
+           (os (with-build-policy
+                (operating-system (inherit rpi2-barebones-os)
+                  (kernel base) (firmware '())
+                  (packages (list (list base "bin"))) (services '()))
+                policy)))
+      (every
+       (lambda (system)
+         (let* ((item (car (operating-system-packages system)))
+                (entry (car (manifest-entries (packages->manifest (list item))))))
+           (and (eq? (car item) (build-policy-package policy base))
+                (equal? '("bin") (cdr item))
+                (string=? "bin" (manifest-entry-output entry)))))
+       (list os (operating-system-for-image
+                 (image (inherit rpi2-barebones-raw-image)
+                   (operating-system os)))))))
 
   (test-assert "OS roots are registered lazily and share a native-output batch"
     (let* ((binding (module-variable (resolve-module '(spartan packages mixed))
