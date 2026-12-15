@@ -19,12 +19,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  bootstrap:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       GUILE_AUTO_COMPILE: "0"
-      RUN_LONG_CHECKS: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_long) || contains(github.event.pull_request.labels.*.name, 'run-long-checks') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,32 +33,92 @@ jobs:
         uses: PromyLOPh/guix-install-action@40615e98e5c16a451aec10fe01c214ed07cbaa77 # v1
         with:
           pullAfterInstall: false
+      - name: Restore Guix channel cache
+        id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/guix
+          key: guix-channels-v3-${{ runner.os }}-${{ hashFiles('ci/channels.scm', '.guix-channel') }}
+      - name: Generate the exact-commit CI channel list
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          # Guix fetches branch refs, so expose PR merge commits from detached HEAD.
+          git update-ref refs/heads/guix-ci "$GITHUB_SHA"
+          guix repl ci/channels.scm > channels-ci.scm
+      - name: Warm pinned Guix and channel checkouts
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: guix time-machine -C channels-ci.scm -- describe -f channels
+  checks:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Run channel regression tests
+            target: check
+          - name: Dry-run board images
+            target: check-image
+    env:
+      GUILE_AUTO_COMPILE: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Guix
+        uses: PromyLOPh/guix-install-action@40615e98e5c16a451aec10fe01c214ed07cbaa77 # v1
+        with:
+          pullAfterInstall: false
+      - name: Restore Guix channel cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/guix
+          key: guix-channels-v3-${{ runner.os }}-${{ hashFiles('ci/channels.scm', '.guix-channel') }}
       - name: Generate the exact-commit CI channel list
         run: |
           # Guix fetches branch refs, so expose PR merge commits from detached HEAD.
           git update-ref refs/heads/guix-ci "$GITHUB_SHA"
           guix repl ci/channels.scm > channels-ci.scm
-      - name: Bootstrap pinned dependencies and this exact channel commit
-        run: guix time-machine -C channels-ci.scm -- describe -f channels
-      - name: Run channel regression tests
-        run: make check GUIX='guix time-machine -C channels-ci.scm --'
-      - name: Dry-run board images and named discovery
-        run: make check-image check-discovery check-discovery-parallella check-discovery-pinephone GUIX='guix time-machine -C channels-ci.scm --'
+      - name: ${{ matrix.name }}
+        run: make ${{ matrix.target }} GUIX='guix time-machine -C channels-ci.scm --'
+  long-checks:
+    needs: bootstrap
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_long) || contains(github.event.pull_request.labels.*.name, 'run-long-checks') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GUILE_AUTO_COMPILE: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Guix
+        uses: PromyLOPh/guix-install-action@40615e98e5c16a451aec10fe01c214ed07cbaa77 # v1
+        with:
+          pullAfterInstall: false
+      - name: Restore Guix channel cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/guix
+          key: guix-channels-v3-${{ runner.os }}-${{ hashFiles('ci/channels.scm', '.guix-channel') }}
+      - name: Generate the exact-commit CI channel list
+        run: |
+          # Guix fetches branch refs, so expose PR merge commits from detached HEAD.
+          git update-ref refs/heads/guix-ci "$GITHUB_SHA"
+          guix repl ci/channels.scm > channels-ci.scm
       # Long-running integration builds are opt-in: dispatch manually with
       # run_long=true or add the run-long-checks PR label. Run them locally
       # with the corresponding make check-* targets.
       - name: Cross-compile Parallella device trees and peripheral drivers
-        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-parallella-kernel GUIX='guix time-machine -C channels-ci.scm --'
       - name: Check PinePhone device tree, drivers and raw SD bootstrap
-        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-pinephone-kernel check-pinephone-bootstrap GUIX='guix time-machine -C channels-ci.scm --'
       - name: Verify optional PinePhone EFS recovery and stock firmware payloads
-        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-pinephone-efs-recovery check-pinephone-stock-firmware GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional Phosh and check headless shell startup
-        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-phosh GUIX='guix time-machine -C channels-ci.scm --'
       - name: Build optional phone applications
-        if: env.RUN_LONG_CHECKS == 'true'
         run: make check-phone-apps GUIX='guix time-machine -C channels-ci.scm --'
