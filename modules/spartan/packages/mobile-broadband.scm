@@ -6,12 +6,21 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 
 (define-module (spartan packages mobile-broadband)
+  #:use-module ((gnu packages dns) #:select (c-ares))
   #:use-module (gnu packages freedesktop)
+  #:use-module ((gnu packages glib) #:select (glib))
+  #:use-module ((gnu packages gnome) #:select (libsoup-minimal mobile-broadband-provider-info))
+  #:use-module ((gnu packages messaging) #:select (libphonenumber))
+  #:use-module ((gnu packages pkg-config) #:select (pkg-config))
+  #:use-module ((gnu packages protobuf) #:select (protobuf))
+  #:use-module (guix build-system meson)
+  #:use-module (guix download)
   #:use-module (guix gexp)
   #:use-module (guix git-download)
+  #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix packages)
   #:use-module (guix utils)
-  #:export (libmbim-next libqmi-next modem-manager-next))
+  #:export (libmbim-next libqmi-next modem-manager-next mmsd-tng))
 
 (define libmbim-next
   (package
@@ -73,3 +82,43 @@
      (modify-inputs (package-inputs modem-manager)
        (replace "libmbim" libmbim-next)
        (replace "libqmi" libqmi-next)))))
+
+(define mmsd-tng
+  (package
+    (name "mmsd-tng")
+    (version "2.6.4")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://gitlab.com/kop316/mmsd/-/archive/"
+                           version "/mmsd-" version ".tar.gz"))
+       (sha256 (base32 "1v9kwv3q6q9armqmbb5ic0yabrzn6nf6vnbfix6l0r06hg8x8wjp"))))
+    (build-system meson-build-system)
+    (arguments
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'install-dbus-service
+            (lambda* (#:key outputs #:allow-other-keys)
+              ;; Chatty watches this session-bus name with AUTO_START.  Use
+              ;; direct D-Bus activation on Guix rather than a systemd user unit.
+              (let* ((out (assoc-ref outputs "out"))
+                     (services (string-append out "/share/dbus-1/services")))
+                (mkdir-p services)
+                (call-with-output-file
+                    (string-append services "/org.ofono.mms.service")
+                  (lambda (port)
+                    (format port "[D-BUS Service]~%Name=org.ofono.mms~%Exec=~a/bin/mmsdtng~%"
+                            out)))))))))
+    (native-inputs (list pkg-config))
+    ;; libphonenumber's public headers include Protobuf headers.
+    (inputs (list c-ares glib libphonenumber libsoup-minimal protobuf
+                  mobile-broadband-provider-info modem-manager-next))
+    (home-page "https://gitlab.com/kop316/mmsd")
+    (synopsis "Multimedia messaging daemon for ModemManager")
+    (description
+     "Mmsd-tng sends and receives MMS messages through ModemManager and exposes
+them on the session D-Bus for clients such as Chatty.  It looks up carrier MMS
+settings in the mobile broadband provider database and uses an existing cellular
+data connection managed by the operating system.")
+    (license license:gpl2)))
