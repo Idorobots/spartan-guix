@@ -275,6 +275,15 @@ camera profiles.  It includes tools for creating and inspecting raw images.")
   (package
     (inherit (with-managed-test-display chatty))
     (name "chatty-mobile")
+    (source
+     (origin
+       (inherit (package-source chatty))
+       (patches
+        (append (origin-patches (package-source chatty))
+                (list (local-file
+                       (canonicalize-path
+                        (search-path %load-path
+                                     "spartan/patches/chatty-eds-vcard-fields.patch"))))))))
     (inputs
      (modify-inputs (package-inputs chatty)
        (replace "feedbackd" feedbackd-next)
