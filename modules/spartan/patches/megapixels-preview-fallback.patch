@@ -1,0 +1,46 @@
+Keep calibrated DCP matrices for captured DNG metadata, but use the stable
+uncalibrated preview path until the preview color pipeline can be corrected.
+
+Megapixels 2.1.0 applies the DCP ForwardMatrix directly as a camera-to-XYZ
+matrix and feeds the gamma-encoded preview averages back through the DCP
+ColorMatrix for auto white balance.  With the bundled PinePhone profiles the
+AWB feedback oscillates and the front preview is washed out.  This restores the
+previous preview behavior without disabling DCP discovery or capture metadata.
+
+--- a/src/process_pipeline.c
++++ b/src/process_pipeline.c
+@@ -555,9 +555,12 @@
+         uint32_t *center = g_malloc_n(width * height * sizeof(uint32_t), 1);
+         glReadPixels(0, height, width, height, GL_RGBA, GL_UNSIGNED_BYTE, center);
+ 
++        /* Megapixels 2.1.0's preview feedback loop is not stable with the
++         * bundled DCP color matrices; keep the calibrated matrices for DNG
++         * metadata and use the neutral preview/AWB path. */
+         libmegapixels_aaa_set_matrix(&state_proc.stats,
+-                                     state_proc.calibration.color_matrix_1,
+-                                     state_proc.calibration.color_matrix_2);
++                                     IDENTITY,
++                                     IDENTITY);
+         libmegapixels_aaa_software_statistics(
+                 &state_proc.stats, center, width, height);
+ 
+@@ -1523,6 +1526,10 @@
+         state_proc.blacklevel = 0.0f;
+         state_proc.red = 1.0f;
+         state_proc.blue = 1.0f;
++        struct MPCameraCalibration preview_calibration = { 0 };
++        memcpy(preview_calibration.forward_matrix_1, sRGB_to_XYZD65, 9 * sizeof(float));
++        memcpy(preview_calibration.color_matrix_1, IDENTITY, 9 * sizeof(float));
++        memcpy(preview_calibration.color_matrix_2, IDENTITY, 9 * sizeof(float));
+         gles2_debayer_configure(gles2_debayer,
+                                 output_buffer_width,
+                                 output_buffer_height,
+@@ -1530,7 +1537,7 @@
+                                 state_proc.mode->height,
+                                 state_proc.mode->rotation,
+                                 state_proc.mode->mirrored,
+-                                state_proc.calibration);
++                                preview_calibration);
+ }
+ 
+ static int

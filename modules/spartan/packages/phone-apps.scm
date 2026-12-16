@@ -136,7 +136,18 @@
         ;; Keep the daemon's bus ownership/call policy in the retained tree.
         #~(cons* "--libdir=lib"
                  (string-append "-Ddbus-sys-dir=" #$output "/etc/dbus-1/system.d")
-                 #$flags))))))
+                 #$flags))
+       ((#:phases phases '%standard-phases)
+        #~(modify-phases #$phases
+            (add-after 'install 'wrap-gio-modules
+              (lambda* (#:key inputs outputs #:allow-other-keys)
+                ;; The daemon has no login profile.  libsoup needs the
+                ;; glib-networking TLS module for the HTTPS Wi-Fi geolocation
+                ;; query; an unwrapped D-Bus service cannot find it.
+                (wrap-program (string-append #$output "/libexec/geoclue")
+                  `("GIO_EXTRA_MODULES" prefix
+                    (,(string-append (assoc-ref inputs "glib-networking")
+                                     "/lib/gio/modules"))))))))))))
 
 (define xdg-desktop-portal-gtk-mobile
   (package
@@ -217,7 +228,8 @@ camera profiles.  It includes tools for creating and inspecting raw images.")
                 (local-file
                  (canonicalize-path
                   (search-path %load-path (string-append "spartan/patches/" name)))))
-              '("megapixels-open-error.patch" "megapixels-calibration-search.patch")))))
+              '("megapixels-open-error.patch" "megapixels-calibration-search.patch"
+                "megapixels-preview-fallback.patch")))))
     (native-inputs
      (modify-inputs (package-native-inputs megapixels)
        (append gperf)))

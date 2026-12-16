@@ -32,6 +32,11 @@
        (setenv "DBUS_SYSTEM_BUS_ADDRESS" (getenv "DBUS_SESSION_BUS_ADDRESS"))
        ;; Execute the generated Guix wrapper, not the daemon directly.
        (use-modules (ice-9 popen) (ice-9 textual-ports) (ice-9 regex))
+       (let ((geoclue (call-with-input-file
+                          #$(file-append geoclue-mobile "/libexec/geoclue")
+                        get-string-all)))
+         (unless (string-contains geoclue "GIO_EXTRA_MODULES")
+           (error "GeoClue wrapper does not expose its GIO TLS module path")))
        (let* ((service (call-with-input-file
                           #$(file-append location-runtime
                                          "/share/dbus-1/system-services/org.freedesktop.GeoClue2.service")

@@ -54,15 +54,18 @@
   (package
     (inherit modem-manager)
     (name "modem-manager-next")
-    (version "1.24.2")
+    ;; cellbroadcastd excludes 1.24.x because that series lacks complete
+    ;; SetChannels/QMI cell-broadcast support.  1.25.95 includes both and
+    ;; requires libqmi >= 1.37.95 (libqmi-next is 1.38.0).
+    (version "1.25.95")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://gitlab.freedesktop.org/mobile-broadband/ModemManager")
-             (commit version)))
+             (commit "61e2f69d489eceb51c0ac21c2989c18c3f00f734")))
        (file-name (git-file-name "ModemManager" version))
-       (sha256 (base32 "0aa2fgi4msgp0v5i2gjypfq1fcdc7s688vzwxd0n0qvvkjmcw4mc"))))
+       (sha256 (base32 "1yyqrcdax7bkjs8jmra9a4ah48k2acr0r5jcnzm289rf74nzs9n7"))))
     (arguments
      (substitute-keyword-arguments (package-arguments modem-manager)
        ((#:configure-flags flags #~'()) #~(cons "--libdir=lib" #$flags))))
