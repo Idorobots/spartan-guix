@@ -87,6 +87,7 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(spartan services phosh)= | =with-phosh=, =phosh-session= | Opt-in Phosh session using Guix greetd and hardware rendering. |
 | =(spartan services time)= | =mobile-time-service-type= | Offline-tolerant Chrony supervision and GNOME Date & Time settings integration. |
 | =(spartan services time)= | =last-good-clock-service-type= | Restore and periodically save the clock on boards without an RTC. |
+| =(spartan system rtc)= | =with-ds3231-rtc= | Opt-in DS3231 I2C RTC kernel and DTS support for Raspberry Pi hosts. |
 
 See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
 See [[file:docs/ebaz4205.org][EBAZ4205 board support]] for SD boot, Ethernet-clock variants and build commands.
@@ -470,6 +471,31 @@ the agent there, and logs to =/var/lib/spartan-sensor-mesh/shepherd.log=. Set
 =nut= to a NUT package to add its =bin= and =sbin= directories to =PATH= for
 =upsc=; no NUT service is required. Add =shepherd-requirement= for extra
 ordering, or =environment-variables= for additional environment entries.
+
+** DS3231 hardware RTC
+
+=(spartan system rtc)= provides =with-ds3231-rtc= for Raspberry Pi hosts that
+have a DS3231 wired to the standard I2C1 pins (GPIO2/GPIO3, address =0x68=).
+None of the board images enable it by default. In a host definition, apply the
+helper before the final board build policy:
+
+#+begin_src scheme
+(use-modules (gnu system images raspberrypi)
+             (spartan system rtc)
+             (spartan system build-policy))
+
+(with-build-policy
+ (with-ds3231-rtc (operating-system (inherit rpi4-barebones-os)
+                     (host-name "my-pi")))
+ (operating-system-build-policy rpi4-barebones-os))
+#+end_src
+
+The helper selects a kernel variant with the DS3231/I2C drivers built in and a
+DTS patch that enables =i2c1=, adds the DS3231 node, and aliases it as =rtc0=.
+Linux therefore restores the system clock from the RTC during boot before
+userspace starts, and =CONFIG_RTC_SYSTOHC= keeps it updated after time
+synchronization. The existing =last-good-clock-service-type= file remains a
+fallback when the RTC is absent or invalid.
 
 ** Raspberry Pi systems and images
 
