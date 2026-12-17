@@ -86,6 +86,7 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(spartan services pinephone)= | =eg25-manager-service-type= | Shepherd supervision and modem device rules. |
 | =(spartan services phosh)= | =with-phosh=, =phosh-session= | Opt-in Phosh session using Guix greetd and hardware rendering. |
 | =(spartan services time)= | =mobile-time-service-type= | Offline-tolerant Chrony supervision and GNOME Date & Time settings integration. |
+| =(spartan services time)= | =last-good-clock-service-type= | Restore and periodically save the clock on boards without an RTC. |
 
 See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
 See [[file:docs/ebaz4205.org][EBAZ4205 board support]] for SD boot, Ethernet-clock variants and build commands.
@@ -377,6 +378,24 @@ as =/config.json=. The default, =#f=, serves the package's upstream file.
 The result is a normal =nginx-configuration= record. Inherit it for global
 settings; retain its server/upstream blocks and WebSocket map when combining
 sites. Use the Klipper and Moonraker setup above for the printer backend.
+
+** Last good clock
+
+Boards without an RTC start with the clock near the Unix epoch. NTP's initial
+step can hang Shepherd, so =(spartan services time)= provides
+=last-good-clock-service-type=. Add it to the host's services:
+
+#+begin_src scheme
+(use-modules (gnu services) (spartan services time))
+
+(service last-good-clock-service-type)
+#+end_src
+
+Before Shepherd starts, a boot service restores =/var/lib/last-good-clock= when
+its mtime is ahead of the kernel clock. A Shepherd timer saves the current time
+to that file every five minutes, but never moves the saved timestamp backwards
+while the clock is still at the epoch. Override =file= or =schedule= with
+=last-good-clock-configuration= if needed.
 
 ** Network UPS Tools
 
