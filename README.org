@@ -87,7 +87,7 @@ Pi 3 additionally includes its Bluetooth firmware.
 | =(spartan services phosh)= | =with-phosh=, =phosh-session= | Opt-in Phosh session using Guix greetd and hardware rendering. |
 | =(spartan services time)= | =mobile-time-service-type= | Offline-tolerant Chrony supervision and GNOME Date & Time settings integration. |
 | =(spartan services time)= | =last-good-clock-service-type= | Restore and periodically save the clock on boards without an RTC. |
-| =(spartan system rtc)= | =with-ds3231-rtc= | Opt-in DS3231 I2C RTC kernel and DTS support for Raspberry Pi hosts. |
+| =(spartan system rtc)= | =with-ds3231-rtc= | Opt-in DS3231 I2C RTC firmware overlay support for Raspberry Pi hosts. |
 
 See [[file:docs/parallella.org][Parallella board support]] for firmware prerequisites, variant selection and boot commands.
 See [[file:docs/ebaz4205.org][EBAZ4205 board support]] for SD boot, Ethernet-clock variants and build commands.
@@ -490,12 +490,15 @@ helper before the final board build policy:
  (operating-system-build-policy rpi4-barebones-os))
 #+end_src
 
-The helper selects a kernel variant with the DS3231/I2C drivers built in and a
-DTS patch that enables =i2c1=, adds the DS3231 node, and aliases it as =rtc0=.
-Linux therefore restores the system clock from the RTC during boot before
-userspace starts, and =CONFIG_RTC_SYSTOHC= keeps it updated after time
-synchronization. The existing =last-good-clock-service-type= file remains a
-fallback when the RTC is absent or invalid.
+The helper appends the Raspberry Pi =i2c-rtc,ds3231= overlay to =config.txt=,
+selects the overlay-capable EFI U-Boot build, and omits =FDTDIR= so Linux
+receives the firmware device tree with the overlay applied. The firmware
+overlay enables I2C1 and adds the DS3231 node at address =0x68=, letting Linux
+restore the system clock from the RTC during boot. The helper also adds the
+I2C/DS3231 kernel modules to the module loader for Pi 3/4 kernels where they
+are loadable modules. The stock kernels are not patched. The existing
+=last-good-clock-service-type= file remains a fallback when the RTC is absent or
+invalid.
 
 ** Raspberry Pi systems and images
 

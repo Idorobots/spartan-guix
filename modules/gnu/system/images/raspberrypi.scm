@@ -20,7 +20,6 @@
   #:use-module (spartan packages build-fixes)
   #:use-module (spartan packages firmware)
   #:use-module (spartan packages raspberrypi)
-  #:use-module (spartan packages rtc)
   #:use-module (spartan system build-policy)
   #:use-module (spartan system image)
   #:use-module (spartan services file-systems)
@@ -70,7 +69,6 @@ substitute-first selection.  It has the same signature as PACKAGE-TRANSFORM."
                                     shepherd-0.10 shepherd-1.0
                                     guile-ssh guile-readline sudo
                                     linux-rpi2 linux-arm64-generic
-                                    linux-rpi2-ds3231 linux-arm64-generic-ds3231
                                     linux-firmware-uncompressed)
                                mixed-packages)
      #:forced-package-transform forced-package-transform)))

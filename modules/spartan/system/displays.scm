@@ -18,28 +18,37 @@
                            (make-seeedstudio-7inch-hdmi-config #:extra-config extra-config)
                            seeedstudio-7inch-hdmi-config)
                        "/share/raspberrypi/" fragment)))
+  (define (update-fragment name)
+    (if extra-config
+        (bootloader
+         (inherit base)
+         (name name)
+         (package (overlay (bootloader-package base) (list fragment-entry))))
+        base))
+  (define (append-config name)
+    (let* ((files (bootloader-package base))
+           (config (computed-file "config.txt"
+                     #~(begin
+                         (use-modules (ice-9 textual-ports))
+                         (call-with-output-file #$output
+                           (lambda (port)
+                             (display (call-with-input-file
+                                          #$(file-append files "/config.txt") get-string-all)
+                                      port)
+                             (format port "~%[all]~%include ~a~%" #$fragment)))))))
+      (bootloader
+       (inherit base)
+       (name name)
+       (package (overlay files (list (list "config.txt" config) fragment-entry))))))
   (case (bootloader-name base)
     ((u-boot-rpi-arm64-seeedstudio-7inch)
-     (if extra-config
-         (bootloader
-          (inherit base)
-          (package (overlay (bootloader-package base) (list fragment-entry))))
-         base))
+     (update-fragment 'u-boot-rpi-arm64-seeedstudio-7inch))
+    ((u-boot-rpi-arm64-seeedstudio-7inch-ds3231)
+     (update-fragment 'u-boot-rpi-arm64-seeedstudio-7inch-ds3231))
     ((u-boot-rpi-arm64)
-     (let* ((files (bootloader-package base))
-            (config (computed-file "config.txt"
-                      #~(begin
-                          (use-modules (ice-9 textual-ports))
-                          (call-with-output-file #$output
-                            (lambda (port)
-                              (display (call-with-input-file
-                                           #$(file-append files "/config.txt") get-string-all)
-                                       port)
-                              (format port "~%[all]~%include ~a~%" #$fragment)))))))
-       (bootloader
-        (inherit base)
-        (name 'u-boot-rpi-arm64-seeedstudio-7inch)
-        (package (overlay files (list (list "config.txt" config) fragment-entry))))))
+     (append-config 'u-boot-rpi-arm64-seeedstudio-7inch))
+    ((u-boot-rpi-arm64-ds3231)
+     (append-config 'u-boot-rpi-arm64-seeedstudio-7inch-ds3231))
     (else (error "Seeed display requires the Spartan Raspberry Pi ARM64 bootloader"
                  (bootloader-name base)))))
 
