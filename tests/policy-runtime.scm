@@ -79,8 +79,8 @@
 
 (test-assert "Pi 3 kernel native hit keeps the upstream derivation under the active OS policy"
   (let* ((base (@ (nongnu packages linux) linux-arm64-generic))
-         (policy (make-raspberry-pi-build-policy
-                  #:forced-package-transform aarch64-cortex-a53-guile-transform)))
+          (policy (make-raspberry-pi-aarch64-build-policy
+                   #:force-package-transform aarch64-cortex-a53-guile-transform)))
     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?)
                     (lambda (p candidate system) (eq? p base))))
       (let* ((selected
@@ -217,8 +217,8 @@
             (derivation-file-name
              (package-derivation store (build-policy-package policy base) system #:graft? #f))))))
     '("armhf-linux" "aarch64-linux")
-    (list (make-raspberry-pi-build-policy #:system "armhf-linux")
-          (make-raspberry-pi-build-policy #:system "aarch64-linux"))))
+     (list (make-raspberry-pi-armhf-build-policy)
+           (make-raspberry-pi-aarch64-build-policy))))
  (list kbd util-linux util-linux+udev))
 
 (for-each
@@ -251,19 +251,23 @@
           (package-derivation store (build-policy-package policy pango) system #:graft? #f))))))
  '("armhf-linux" "aarch64-linux")
  ;; Fresh policies keep these hit decisions independent from the forced misses.
- (list (make-raspberry-pi-build-policy #:system "armhf-linux")
-       (make-raspberry-pi-build-policy #:system "aarch64-linux")))
+  (list (make-raspberry-pi-armhf-build-policy)
+        (make-raspberry-pi-aarch64-build-policy)))
 
 (test-assert "EXSLT crypto remains enabled under the ARM policy"
   (lookup-package-input (build-policy-package %rpi2-build-policy libxslt) "libgcrypt"))
 
-(test-assert "Linux-PAM's embedded DocBook reference retains the upstream ARM crypto recipe"
+(test-assert "Linux-PAM's embedded DocBook reference retains the selected ARM crypto recipe"
   (with-store store
     (let* (;; Prime the original DocBook/file-append lowering cache in this store,
            ;; as unrelated native hits and image tooling can do before the OS.
            (upstream (package-derivation store linux-pam "armhf-linux" #:graft? #f))
+           ;; The crypto source recipe is unchanged, but the board's required
+           ;; Guile fix reaches its implicit builder on cache misses.
            (original (derivation-file-name
-                      (package-derivation store libgpg-error "armhf-linux" #:graft? #f)))
+                       (package-derivation
+                        store (build-policy-package %rpi2-build-policy libgpg-error)
+                        "armhf-linux" #:graft? #f)))
            (seen (make-hash-table)))
       (define (visit drv)
         (let ((name (derivation-file-name drv)))

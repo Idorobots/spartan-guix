@@ -382,9 +382,9 @@ sites. Use the Klipper and Moonraker setup above for the printer backend.
 
 ** Last good clock
 
-Boards without an RTC start with the clock near the Unix epoch. NTP's initial
-step can hang Shepherd, so =(spartan services time)= provides
-=last-good-clock-service-type=. Add it to the host's services:
+Boards without an RTC start with the clock near the Unix epoch.
+=(spartan services time)= provides =last-good-clock-service-type= to retain
+an approximate offline boot time. Add it to the host's services:
 
 #+begin_src scheme
 (use-modules (gnu services) (spartan services time))
@@ -531,114 +531,19 @@ available in =(spartan bootloader raspberrypi)= for custom image initializers.
 | =%rpi-resize-file-system-service= | Root partition/filesystem growth at boot. |
 | =rpi4-barebones-os=, =rpi4-barebones-raw-image=, =rpi4-image-type= | Non-A53 AArch64 Pi 4 system and =rpi4-raw= image type. |
 | =%rpi2-build-policy=, =%rpi3-build-policy=, =%rpi4-build-policy= | Explicit board build policies. |
-| =make-raspberry-pi-build-policy= | Select the output/build systems, A53 fix and additional mixed packages. |
+| =%rpi5-build-policy= | Pi 5 AArch64 build policy. |
+| =make-raspberry-pi-armhf-build-policy= | Construct a 32-bit Pi build policy. |
+| =make-raspberry-pi-aarch64-build-policy= | Construct a 64-bit Pi build policy. |
 
-Build the Pi 3 SD image using the installed channel's =rpi-raw= image type:
-
-#+begin_src sh
-guix system image --system=aarch64-linux --image-type=rpi-raw \
-  -e '(@ (gnu system images raspberrypi) rpi3-barebones-os)'
-#+end_src
-
-Build the Pi 2 v1 image from the same module with its ARMv7 image type:
-
-#+begin_src sh
-guix system image --system=armhf-linux --image-type=rpi2-raw \
-  -e '(@ (gnu system images raspberrypi) rpi2-barebones-os)'
-#+end_src
-
-Both systems include =linux-firmware-uncompressed= and =%base-firmware=,
-including =wireless-regdb=. Pi 3 also includes =rpi3-bluetooth-firmware=.
-Supply Wi-Fi credentials, radio services and host-specific
-provisioning in the consuming configuration. Pi 4 uses the same kernel with
-=rpi4-bluetooth-firmware=. Image construction and hardware boot are separate
-deployment steps.
-
-*** Opt-in build policy
-
-The baselines explicitly select a policy from =(spartan system build-policy)=.
-Image assembly, including Guile, filesystem tools, =genimage= and QEMU, runs on
-the build host. The embedded OS remains a native target graph: ordinary ARM
-packages need target execution through a native builder, offloading or emulation.
-The board explicitly selects its mixed-compilation roots:
-
-| Packages | Purpose |
-|----------+---------|
-| Board kernel and =linux-firmware-uncompressed= | Boot and device support. |
-| Both Guile versions, Shepherd, Guile-SSH, Guile-Readline and sudo | Base system and Guile runtime consumers. |
-| Host-selected packages | Additional mixed-compilation roots from the consuming configuration. |
-
-Extend a host after adding its services:
-
-#+begin_src scheme
-(use-modules (gnu system images raspberrypi) (spartan system build-policy))
-(with-build-policy my-pi-os
-  (make-raspberry-pi-build-policy
-   #:system "armhf-linux"
-   #:mixed-packages (list nut)
-   #:package-transform my-host-package-transform))
-#+end_src
-
-Use =#:system "aarch64-linux"= with
-=#:forced-package-transform aarch64-cortex-a53-guile-transform= from
-=(spartan packages build-fixes)= for Pi 3. Pi 4 uses the default identity forced
-transform. =#:build-system= defaults to the runner's native
-Guix platform, independently of the command's =--system=. Replacing a policy
-on an inherited OS replaces the previous board selection, without stacking it.
-The optional host transform takes =(package output-system)= and returns a recipe;
-it composes after the board's platform transform.
-
-Ordinary =guix deploy= applies the machine's attached OS policy to its whole
-deployment computation, starting with remote sanity checks and boot parameter
-queries. Activation, Shepherd, kexec and bootloader helpers and their Guile
-extensions follow the same native-first rules. Policy scope is restored
-between machines and across build suspension or errors.
-
-For every package, mixed or not, the policy applies =forced-package-transform=
-before checking exact outputs. It defaults to identity, takes
-=(package output-system)=. On Pi 3 it patches each target
-Guile recipe in place, preserving bootstrap variants and their dependency graphs;
-build-machine copies remain outside its scope. Substitutes of the fixed recipe
-are still eligible. A hit preserves that recipe's whole dependency graph and
-never consults the ordinary transform or mixed package set. On a miss, the ordinary function transforms the
-selected native or cross recipe, and the mapper visits dependencies in their actual
-compilation context. Mixed-package membership only decides native versus cross
-compilation on that miss. Ordinary build fixes therefore apply only when compiling;
-the forced Cortex-A53 workaround always precedes substitute selection. All declared outputs must
-be local or substitutable. Decisions are
-memoized for the invocation; query errors propagate. Checks use a separate daemon
-connection with daemon defaults, not command-specific substitute URL/options.
-
-Plain x86-on-x86 systems need no policy. Importing the Pi modules leaves their
-packages and images on Guix's original derivations. Generic configurations may
-explicitly use =make-build-policy= and import =(spartan system image)= for
-host-side disk assembly. The pinned-Guix integration delegates unchanged for OS
-objects without a policy and never rebinds upstream image-tool packages.
-
-=make-build-policy= takes =#:mixed-packages=, =#:forced-package-transform= and
-=#:package-transform=, along with the output and build systems. It has no default mixed roots or
-platform corrections. The transform takes
-=(package output-system)=, and handles all recipe changes, including Guile SDK
-corrections. Image tools use it in their own output context.
-
-The policy helpers make both callbacks idempotent.
-Callbacks that recursively transform dependencies can also use
-=make-idempotent-package-transform= from =(spartan system build-policy)=.
-Create that wrapper once and use it for the recursive calls as well.
-
-The Pi factory selects one implementation from =(spartan packages build-fixes)=:
-
-| Platform | Package transform | Scope |
-|----------+-------------------+-------|
-| ARMhf | =armhf-package-transform= | Shared OS corrections, Guile SDK corrections and ARMhf library/test corrections. |
-| AArch64 | =aarch64-package-transform= | Shared OS and Guile SDK corrections. |
-| AArch64 Cortex-A53 | =aarch64-package-transform=, preceded by forced =aarch64-cortex-a53-guile-transform= | AArch64 corrections, with Guile's erratum 843419 workaround applied before substitute selection. |
-
-The transform applies SDK corrections to cross-built Guile and the Cortex-A53
-linker correction to native and cross-built AArch64 Guile. Supply additional
-mixed roots and recipe corrections from the consuming system configuration.
+See [[file:docs/raspberrypi.org][Raspberry Pi images and build policies]] for image-build commands, firmware
+selection, host policy examples and native/cross compilation rules.
 
 ** Package helpers
+
+*** 32-bit elapsed-time overflow
+
+See [[file:docs/guile-time.org][32-bit elapsed-time overflow]] for the Guile time package helper and ARMhf
+board workaround.
 
 *** Cortex-A53 workaround
 

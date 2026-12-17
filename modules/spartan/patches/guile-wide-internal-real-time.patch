@@ -1,0 +1,72 @@
+Keep elapsed real time in 64 bits before converting it to a Scheme integer.
+
+On 32-bit machines internal time units are milliseconds.  A signed long
+overflows after 24.855 days, or immediately when NTP steps an RTC-less board
+from an old boot date to the current date.  Fibers 1.1's priority queue avoids
+the timer-wheel catch-up problem, but still depends on this counter.
+
+Preserve the clock source, units, and public C ABI.  In particular, do not
+change scm_c_get_internal_run_time's long return type or CPU-time callbacks.
+
+Applies to Guile 3.0.9 and 3.0.11.  This is a local fix; upstream Fibers 2's
+monotonic scheduler addresses a separate issue:
+https://codeberg.org/guile/fibers/issues/89
+
+--- a/libguile/stime.c
++++ b/libguile/stime.c
+@@ -47,2 +47,3 @@
+ #include <errno.h>
++#include <stdint.h>
+ #include <stdio.h>
+@@ -98,4 +99,4 @@
+-static long
+-time_from_seconds_and_nanoseconds (long s, long ns)
++static int64_t
++time_from_seconds_and_nanoseconds (int64_t s, long ns)
+ {
+   return s * TIME_UNITS_PER_SECOND
+@@ -111,2 +112,2 @@
+-static long (*get_internal_real_time) (void);
++static int64_t (*get_internal_real_time) (void);
+ static long (*get_internal_run_time) (void);
+@@ -118,9 +119,9 @@
+-static long
++static int64_t
+ get_internal_real_time_posix_timer (void)
+ {
+   struct timespec ts;
+   clock_gettime (CLOCK_REALTIME, &ts);
+   return time_from_seconds_and_nanoseconds
+-    (ts.tv_sec - posix_real_time_base.tv_sec,
++    ((int64_t) ts.tv_sec - posix_real_time_base.tv_sec,
+      ts.tv_nsec - posix_real_time_base.tv_nsec);
+ }
+@@ -151,9 +152,9 @@
+-static long
++static int64_t
+ get_internal_real_time_gettimeofday (void)
+ {
+   struct timeval tv;
+   gettimeofday (&tv, NULL);
+   return time_from_seconds_and_nanoseconds
+-    (tv.tv_sec - gettimeofday_real_time_base.tv_sec,
++    ((int64_t) tv.tv_sec - gettimeofday_real_time_base.tv_sec,
+      (tv.tv_usec - gettimeofday_real_time_base.tv_usec) * 1000);
+ }
+@@ -174,7 +175,7 @@
+ static timet fallback_real_time_base;
+-static long
++static int64_t
+ get_internal_real_time_fallback (void)
+ {
+   return time_from_seconds_and_nanoseconds
+-    ((long) time (NULL) - fallback_real_time_base, 0);
++    ((int64_t) time (NULL) - fallback_real_time_base, 0);
+ }
+@@ -187,5 +188,5 @@
+ #define FUNC_NAME s_scm_get_internal_real_time
+ {
+-  return scm_from_long (get_internal_real_time ());
++  return scm_from_int64 (get_internal_real_time ());
+ }
+ #undef FUNC_NAME

@@ -150,7 +150,7 @@
            (make-build-policy #:system "aarch64-linux" #:build-system "x86_64-linux"
                               #:mixed-packages mixed-packages #:package-transform package-transform))
          (lambda* (#:key mixed-packages package-transform)
-           (make-raspberry-pi-build-policy
+            (make-raspberry-pi-aarch64-build-policy
             #:build-system "x86_64-linux" #:mixed-packages mixed-packages
             #:package-transform package-transform))
          (lambda* (#:key mixed-packages package-transform)
@@ -497,7 +497,7 @@
                       (inherit (fixture (string-append "native-hit-gexp-parent-" suffix)))
                       ;; This dependency exists only in the builder gexp.
                       (arguments (list #:builder #~(begin #$child (mkdir #$output))))))
-              (policy (make-raspberry-pi-build-policy
+               (policy (make-raspberry-pi-aarch64-build-policy
                        #:mixed-packages (list base child)))
               (queries '()))
          (parameterize ((available? (lambda (p candidate system)
@@ -561,7 +561,7 @@
     (let* ((child (fixture "cached-os-service-child"))
            (reference (computed-file "cached-os-service-reference"
                         #~(begin #$(file-append child "/payload") (mkdir #$output))))
-           (policy (make-raspberry-pi-build-policy #:mixed-packages (list child)))
+            (policy (make-raspberry-pi-aarch64-build-policy #:mixed-packages (list child)))
            (upstream (lower reference "aarch64-linux"))
            (selected
             (parameterize ((%graft? #f))
@@ -586,7 +586,7 @@
               (first (package (inherit (fixture (string-append "policy-pausing-" suffix)))
                        (arguments (list #:builder #~(begin #$pause (mkdir #$output))))))
               (second (fixture (string-append "policy-after-pause-" suffix)))
-              (policy (make-raspberry-pi-build-policy #:mixed-packages (list second)))
+               (policy (make-raspberry-pi-aarch64-build-policy #:mixed-packages (list second)))
               (requests 0) (handler-policy #f) (sibling #f))
          (parameterize ((available? (lambda (p candidate system) (and hit? (eq? p first))))
                         (%graft? #f))
@@ -688,12 +688,15 @@
 
   (for-each
    (lambda (entry)
-     (let* ((system (car entry)) (forced (cadr entry)) (label (caddr entry))
+      (let* ((system (car entry)) (forced (cadr entry)) (label (caddr entry))
+             (make-policy (if (string=? system "armhf-linux")
+                              make-raspberry-pi-armhf-build-policy
+                              make-raspberry-pi-aarch64-build-policy))
             (marked (fixture (string-append "marked-" system "-" label)))
             (ordinary (fixture (string-append "ordinary-" system "-" label)))
-            (policy (make-raspberry-pi-build-policy
-                     #:system system #:build-system "x86_64-linux"
-                     #:forced-package-transform (or forced (lambda (p system) p))
+             (policy (make-policy
+                      #:build-system "x86_64-linux"
+                      #:force-package-transform (or forced (lambda (p system) p))
                      #:mixed-packages (list marked))))
        (test-assert (string-append system " " label ": selective cross fallback")
          (let ((normal (package->bag (build-policy-package policy ordinary) system #f))
@@ -716,9 +719,9 @@
                                        ": a substitute wins for a mixed root"
                                        ": a forced package overrides the substitute"))
          (parameterize ((available? (const #t)))
-           (let ((fresh (make-raspberry-pi-build-policy
-                         #:system system #:build-system "x86_64-linux"
-                         #:forced-package-transform (or forced (lambda (p system) p)))))
+            (let ((fresh (make-policy
+                          #:build-system "x86_64-linux"
+                          #:force-package-transform (or forced (lambda (p system) p)))))
              (if (not forced)
                  (string=?
                   (derivation-file-name (drv guile-3.0 system))
@@ -729,9 +732,9 @@
                        (derivation-file-name
                         (drv (build-policy-package fresh guile-3.0) system))))))))
        (test-assert (string-append system " " label ": same-platform marked requests stay native")
-         (let* ((native (make-raspberry-pi-build-policy
-                         #:system system #:build-system system
-                         #:forced-package-transform (or forced (lambda (p system) p))
+          (let* ((native (make-policy
+                          #:build-system system
+                          #:force-package-transform (or forced (lambda (p system) p))
                          #:mixed-packages (list marked)))
                 (bag (package->bag (build-policy-package native marked) system #f)))
            (and (string=? system (bag-system bag)) (not (bag-target bag)))))))

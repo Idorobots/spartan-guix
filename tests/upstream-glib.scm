@@ -29,8 +29,8 @@
   ;; Kossel's Pi 3/A53 factory includes the GObject Introspection libdir fix.
   ;; GLib and GI are ordinary (non-mixed) packages, so the upstream hit wins.
   (define policy
-    (make-raspberry-pi-build-policy
-     #:forced-package-transform aarch64-cortex-a53-guile-transform
+     (make-raspberry-pi-aarch64-build-policy
+      #:force-package-transform aarch64-cortex-a53-guile-transform
      #:build-system "x86_64-linux"
      #:package-transform
      (lambda (p system) (set! transforms (cons p transforms)) p)))

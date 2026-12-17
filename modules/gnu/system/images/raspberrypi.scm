@@ -23,7 +23,8 @@
   #:use-module (spartan system build-policy)
   #:use-module (spartan system image)
   #:use-module (spartan services file-systems)
-  #:export (make-raspberry-pi-build-policy
+  #:export (make-raspberry-pi-armhf-build-policy
+            make-raspberry-pi-aarch64-build-policy
             %rpi2-build-policy %rpi3-build-policy %rpi4-build-policy %rpi5-build-policy
             %rpi-root-file-system
             %rpi-boot-file-system
@@ -48,45 +49,61 @@
 (define %rpi-root-label "Guix")
 (define %rpi-boot-label "PIBOOT")
 
-(define* (make-raspberry-pi-build-policy #:key (system "aarch64-linux")
-                                       (build-system %system)
+(define %rpi-mixed-packages
+  (list guile-3.0 guile-3.0-latest shepherd-0.10 shepherd-1.0
+        guile-ssh guile-readline sudo linux-firmware-uncompressed))
+
+(define* (make-raspberry-pi-build-policy system platform-transform kernel
+                                       #:key (build-system %system)
                                        (mixed-packages '())
-                                       (forced-package-transform (lambda (p system) p))
+                                       (force-package-transform (lambda (p system) p))
                                        (package-transform (lambda (p system) p)))
-  "Select the board's package transform, extended by the host transform.
-FORCED-PACKAGE-TRANSFORM applies required target fixes before the ordinary
-substitute-first selection.  It has the same signature as PACKAGE-TRANSFORM."
-  (let ((platform-transform
-         (if (string=? (gnu-triplet->nix-system system) "armhf-linux")
-             armhf-package-transform
-             aarch64-package-transform)))
-    (make-build-policy
-     #:system system #:build-system build-system
-     #:package-transform
-     (lambda (p destination)
-       (package-transform (platform-transform p destination) destination))
-     #:mixed-packages (append (list guile-3.0 guile-3.0-latest
-                                    shepherd-0.10 shepherd-1.0
-                                    guile-ssh guile-readline sudo
-                                    linux-rpi2 linux-arm64-generic
-                                    linux-firmware-uncompressed)
-                               mixed-packages)
-     #:forced-package-transform forced-package-transform)))
+  (make-build-policy
+   #:system system #:build-system build-system
+   #:mixed-packages (append %rpi-mixed-packages (list kernel) mixed-packages)
+   #:forced-package-transform force-package-transform
+   #:package-transform
+   (lambda (p destination)
+     (package-transform (platform-transform p destination) destination))))
+
+(define* (make-raspberry-pi-armhf-build-policy
+          #:key (build-system %system) (mixed-packages '())
+          (force-package-transform (lambda (p system) p))
+          (package-transform (lambda (p system) p)))
+  "Make an ARMhf Pi policy with the ARMv7 kernel and platform corrections."
+  (make-raspberry-pi-build-policy
+   "armhf-linux" armhf-package-transform linux-rpi2
+   #:build-system build-system #:mixed-packages mixed-packages
+   #:force-package-transform force-package-transform
+   #:package-transform package-transform))
+
+(define* (make-raspberry-pi-aarch64-build-policy
+          #:key (build-system %system) (mixed-packages '())
+          (force-package-transform (lambda (p system) p))
+          (package-transform (lambda (p system) p)))
+  "Make an AArch64 Pi policy with the ARM64 kernel and platform corrections."
+  (make-raspberry-pi-build-policy
+   "aarch64-linux" aarch64-package-transform linux-arm64-generic
+   #:build-system build-system #:mixed-packages mixed-packages
+   #:force-package-transform force-package-transform
+   #:package-transform package-transform))
 
 ;; The Pi OS policies keep GLib (including glib-minimal), Avahi and Guix native.
 ;; GLib/Avahi cannot use mixed compilation with the pinned cross-introspection
 ;; graph: it needs unsupported Python-package cross builds.  Guix reaches that
 ;; same graph through slirp4netns.  Do not add these to the mixed package set.
 ;;
-;; The Pi 3 must always link Guile with the Cortex-A53 errata workaround.  Patch
-;; each Guile recipe before checking substitutes, retaining its bootstrap graph.
+;; Required Guile corrections run before substitute selection, preserving each
+;; recipe's bootstrap graph.  Other recipe corrections remain source fallbacks.
 
-(define %rpi2-build-policy (make-raspberry-pi-build-policy #:system "armhf-linux"))
+(define %rpi2-build-policy
+  (make-raspberry-pi-armhf-build-policy
+   #:force-package-transform armhf-guile-time-transform))
 (define %rpi3-build-policy
-  (make-raspberry-pi-build-policy
-   #:forced-package-transform aarch64-cortex-a53-guile-transform))
-(define %rpi4-build-policy (make-raspberry-pi-build-policy))
-(define %rpi5-build-policy (make-raspberry-pi-build-policy))
+  (make-raspberry-pi-aarch64-build-policy
+   #:force-package-transform aarch64-cortex-a53-guile-transform))
+(define %rpi4-build-policy (make-raspberry-pi-aarch64-build-policy))
+(define %rpi5-build-policy (make-raspberry-pi-aarch64-build-policy))
 
 (define %rpi-root-file-system
   (file-system

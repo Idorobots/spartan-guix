@@ -144,7 +144,7 @@
 (test-assert "available native firmware is retained by the actual firmware service"
   (let* ((base (package (inherit linux-firmware-uncompressed)
                  (name "policy-firmware-native-hit")))
-         (policy (make-raspberry-pi-build-policy #:mixed-packages (list base))))
+          (policy (make-raspberry-pi-aarch64-build-policy #:mixed-packages (list base))))
     (parameterize (((@@ (spartan packages mixed) %native-outputs-available?)
                     (lambda (p candidate system) (eq? p base))))
       (let* ((os (with-build-policy

@@ -1,0 +1,126 @@
+* Raspberry Pi images and build policies
+
+See [[file:../README.org][the channel inventory]] for exported systems, images and helpers.
+Run the commands below from the channel root.
+
+** Building SD images
+
+Build the Pi 3 image with the installed channel's =rpi-raw= image type:
+
+#+begin_src sh
+guix system image --system=aarch64-linux --image-type=rpi-raw \
+  -e '(@ (gnu system images raspberrypi) rpi3-barebones-os)'
+#+end_src
+
+Build the Pi 2 v1 image with its ARMv7 image type:
+
+#+begin_src sh
+guix system image --system=armhf-linux --image-type=rpi2-raw \
+  -e '(@ (gnu system images raspberrypi) rpi2-barebones-os)'
+#+end_src
+
+Both systems include =linux-firmware-uncompressed= and =%base-firmware=,
+including =wireless-regdb=. Pi 3 also includes =rpi3-bluetooth-firmware=.
+Supply Wi-Fi credentials, radio services and host-specific provisioning in the
+consuming configuration. Pi 4 uses the same kernel with
+=rpi4-bluetooth-firmware=. Image construction and hardware boot are separate
+deployment steps.
+
+** Opt-in build policy
+
+The baselines explicitly select a policy from =(spartan system build-policy)=.
+Image assembly, including Guile, filesystem tools, =genimage= and QEMU, runs on
+the build host. The embedded OS remains a native target graph: ordinary ARM
+packages need target execution through a native builder, offloading or emulation.
+The board explicitly selects its mixed-compilation roots:
+
+| Packages | Purpose |
+|----------+---------|
+| Board kernel and =linux-firmware-uncompressed= | Boot and device support. |
+| Both Guile versions, Shepherd, Guile-SSH, Guile-Readline and sudo | Base system and Guile runtime consumers. |
+| Host-selected packages | Additional mixed-compilation roots from the consuming configuration. |
+
+Use the architecture-specific factory after adding a host's services:
+
+#+begin_src scheme
+(use-modules (gnu system images raspberrypi)
+             (spartan packages build-fixes)
+             (spartan system build-policy))
+
+(with-build-policy my-pi-os
+  (make-raspberry-pi-armhf-build-policy
+   #:force-package-transform armhf-guile-time-transform
+   #:mixed-packages (list nut)
+   #:package-transform my-host-package-transform))
+#+end_src
+
+=make-raspberry-pi-armhf-build-policy= selects ARMhf platform corrections and
+=linux-rpi2=. =make-raspberry-pi-aarch64-build-policy= selects AArch64 corrections
+and =linux-arm64-generic=. Each constructor includes only its architecture's
+kernel in the mixed roots. Both accept =#:build-system=, =#:mixed-packages=,
+=#:force-package-transform= and =#:package-transform=.
+
+Pi 2 supplies =armhf-guile-time-transform= through =#:force-package-transform=.
+Pi 3 supplies =aarch64-cortex-a53-guile-transform= to the AArch64 factory through
+the same keyword. Pi 4 and Pi 5 use the AArch64 factory's identity default.
+See [[file:guile-time.org][32-bit elapsed-time overflow]] for the ARMhf correction.
+
+=#:build-system= defaults to the runner's native Guix platform, independently
+of the command's =--system=. Replacing a policy on an inherited OS replaces the
+previous board selection without stacking it. The optional host transform
+takes =(package output-system)= and returns a recipe; it composes after the
+board's platform transform.
+
+Ordinary =guix deploy= applies the machine's attached OS policy to its whole
+deployment computation, starting with remote sanity checks and boot parameter
+queries. Activation, Shepherd, kexec and bootloader helpers and their Guile
+extensions follow the same native-first rules. Policy scope is restored
+between machines and across build suspension or errors.
+
+** Required fixes and substitute selection
+
+For every package, mixed or not, the policy applies the required transform
+before checking exact outputs. It defaults to identity and takes
+=(package output-system)=. Required Guile corrections patch each target recipe
+in place, preserving bootstrap variants and their dependency graphs;
+build-machine copies remain outside their scope. Substitutes of the corrected
+recipe are still eligible.
+
+A hit preserves that recipe's whole dependency graph and never consults the
+ordinary transform or mixed package set. On a miss, the ordinary function
+transforms the selected native or cross recipe, and the mapper visits
+dependencies in their actual compilation context. Mixed-package membership
+only decides native versus cross compilation on that miss. Ordinary build
+fixes therefore apply only when compiling; required Guile fixes precede
+substitute selection. All declared outputs must be local or substitutable.
+Decisions are memoized for the invocation; query errors propagate. Checks use
+a separate daemon connection with daemon defaults, not command-specific
+substitute URL/options.
+
+Plain x86-on-x86 systems need no policy. Importing the Pi modules leaves their
+packages and images on Guix's original derivations. Generic configurations may
+explicitly use =make-build-policy= and import =(spartan system image)= for
+host-side disk assembly. The pinned-Guix integration delegates unchanged for
+OS objects without a policy and never rebinds upstream image-tool packages.
+
+=make-build-policy= takes =#:mixed-packages=, =#:forced-package-transform= and
+=#:package-transform=, along with output and build systems. The Pi factories'
+=#:force-package-transform= keyword forwards to that generic
+=#:forced-package-transform= hook. The generic constructor has no default mixed
+roots or platform corrections. Image tools use transforms in their own output
+context.
+
+The policy helpers make both callbacks idempotent. Callbacks that recursively
+transform dependencies can use =make-idempotent-package-transform= from
+=(spartan system build-policy)=. Create that wrapper once and use it for the
+recursive calls as well.
+
+| Platform | Ordinary transform | Required Guile correction |
+|----------+--------------------+---------------------------|
+| Pi 2 ARMhf | =armhf-package-transform= | =armhf-guile-time-transform= |
+| Pi 3 Cortex-A53 | =aarch64-package-transform= | =aarch64-cortex-a53-guile-transform= |
+| Pi 4 / Pi 5 AArch64 | =aarch64-package-transform= | Identity |
+
+The ordinary transforms provide shared OS, ARM library and cross-built Guile
+SDK corrections. Supply additional mixed roots and recipe corrections from
+the consuming system configuration.

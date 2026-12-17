@@ -1,0 +1,51 @@
+* 32-bit elapsed-time overflow
+
+=(spartan packages guile-time)= provides =guile-with-wide-internal-real-time=.
+=(spartan packages build-fixes)= provides the single-package callback
+=armhf-guile-time-transform=. Pi 2, EBAZ4205 and Parallella select this callback
+as a required correction before substitute selection, analogous to the Pi 3
+Cortex-A53 correction. It changes each selected Guile 3.0 recipe without a
+time-specific dependency walker. AArch64 boards do not select the time patch.
+
+The Pi 2 baseline supplies the callback explicitly:
+
+#+begin_src scheme
+(make-raspberry-pi-armhf-build-policy
+ #:force-package-transform armhf-guile-time-transform)
+#+end_src
+
+The generic EBAZ4205 and Parallella policies use
+=#:forced-package-transform armhf-guile-time-transform= on =make-build-policy=.
+Host definitions that replace a board policy must carry its required callback.
+Substitutes of the corrected recipe remain eligible; ordinary recipe fixes
+remain source-build fallbacks. See [[file:raspberrypi.org][build-policy selection]] for the full selection rules.
+
+Guile 3.0.9 and 3.0.11 calculate elapsed wall-clock milliseconds in a signed
+32-bit =long= on ARMhf, overflowing after 24.855 days or a large NTP step.
+This counter is relative to each Guile process's startup, not to host uptime
+globally. With a steady clock, a Shepherd process running since boot can reach
+the limit after about 24 days, 20 hours and 31 minutes. The resulting negative
+counter can stall Fibers timers and make Shepherd unresponsive; it does not
+necessarily stop the kernel or services that are already running.
+
+The local patch widens the calculation and Scheme conversion to 64 bits. It
+preserves the clock source, units and public C ABI; it is not a monotonic-clock
+replacement or a general year-2038 fix. Restoring a saved timestamp at boot
+reduces the initial NTP step but does not prevent the long-uptime overflow.
+
+The pinned Guix packages Shepherd 1.0.9 with Fibers 1.1 on ARM. That
+priority-queue scheduler avoids the separate
+[[https://codeberg.org/guile/fibers/issues/89][Fibers timer-wheel catch-up bug]], but not Guile's overflow. Fibers 2 fixes
+the scheduler clock but removes =timer-operation=, which Shepherd 1.0.9 uses;
+Guix keeps that Shepherd on Fibers 1.x.
+
+Run the runtime regression from the channel root with transparent ARMhf
+execution available:
+
+#+begin_src sh
+guix build -L modules --target=arm-linux-gnueabihf --no-grafts -f ci/guile-time-check.scm
+#+end_src
+
+It builds both corrected Guile versions and tests 25-day forward/backward
+steps, an epoch-to-modern-date step, and Fibers timer completion. Its preload
+shim affects only the test process and never changes the builder's clock.

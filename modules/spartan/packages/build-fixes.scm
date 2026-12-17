@@ -7,9 +7,11 @@
   #:use-module (spartan packages cortex-a53)
   #:use-module (spartan packages guile-config)
   #:use-module (spartan packages guile-snarf)
+  #:use-module (spartan packages guile-time)
   #:export (armhf-package-transform
             aarch64-package-transform
             aarch64-cortex-a53-guile-transform
+            armhf-guile-time-transform
             disable-tests-package-transform))
 
 (define (disable-tests-package-transform base system)
@@ -71,6 +73,13 @@
   (if (and (string=? system "aarch64-linux")
            (string=? (package-name base) "guile"))
       (guile-with-cortex-a53-fix base)
+      base))
+
+(define (armhf-guile-time-transform base system)
+  (if (and (string=? system "armhf-linux")
+           (string=? (package-name base) "guile")
+           (string-prefix? "3.0." (package-version base)))
+      (guile-with-wide-internal-real-time base)
       base))
 
 ;; Recommend disable-tests-package-transform: ARMhf substitutes are scarce,

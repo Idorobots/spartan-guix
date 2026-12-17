@@ -28,6 +28,7 @@
 (define %parallella-build-policy
   (make-build-policy
    #:system "armhf-linux"
+   #:forced-package-transform armhf-guile-time-transform
    #:package-transform armhf-package-transform
    #:mixed-packages (list guile-3.0 guile-3.0-latest shepherd-0.10 shepherd-1.0
                           guile-ssh guile-readline sudo linux-parallella
