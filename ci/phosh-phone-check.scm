@@ -10,7 +10,11 @@
    geoclue-mobile "libexec/geoclue"
    `(("GEOCLUE_CONFIG_FILE"
       ,(plain-file "geoclue-check.conf"
-                   "[agent]\nwhitelist=sm.puri.Phosh\n[wifi]\nenable=false\n[3g]\nenable=false\n[cdma]\nenable=false\n[modem-gps]\nenable=false\n[network-nmea]\nenable=false\n[compass]\nenable=false\n[static-source]\nenable=false\n")))))
+                   ;; Construct the web source and its libsoup/GIO proxy
+                   ;; resolver too. With every source disabled, the missing
+                   ;; proxy schemas in the system-service environment went
+                   ;; undetected. Never contact an external location service.
+                   "[agent]\nwhitelist=sm.puri.Phosh\n[wifi]\nenable=true\nurl=http://127.0.0.1:9/geolocate\nsubmit-data=false\n[3g]\nenable=false\n[cdma]\nenable=false\n[modem-gps]\nenable=false\n[network-nmea]\nenable=false\n[compass]\nenable=false\n[static-source]\nenable=false\n")))))
 
 (define location-bus-config
   ;; Only the retained GeoClue policy allows calls to the daemon here. A
@@ -30,8 +34,19 @@
    "phosh-location-controller"
    #~(begin
        (setenv "DBUS_SYSTEM_BUS_ADDRESS" (getenv "DBUS_SESSION_BUS_ADDRESS"))
+       ;; System-bus activation has no login profile. The package wrapper must
+       ;; supply both its GIO modules and the schemas they require.
+       (unsetenv "GSETTINGS_SCHEMA_DIR")
+       (unsetenv "GIO_EXTRA_MODULES")
+       (unsetenv "GIO_USE_PROXY_RESOLVER")
+       (setenv "XDG_DATA_DIRS" "/no-profile-schemas")
        ;; Execute the generated Guix wrapper, not the daemon directly.
        (use-modules (ice-9 popen) (ice-9 textual-ports) (ice-9 regex))
+       (let ((geoclue (call-with-input-file
+                          #$(file-append geoclue-mobile "/libexec/geoclue")
+                        get-string-all)))
+         (unless (string-contains geoclue "GIO_EXTRA_MODULES")
+           (error "GeoClue wrapper does not expose its GIO TLS module path")))
        (let* ((service (call-with-input-file
                           #$(file-append location-runtime
                                          "/share/dbus-1/system-services/org.freedesktop.GeoClue2.service")

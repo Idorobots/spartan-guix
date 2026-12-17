@@ -5,7 +5,9 @@
   #:use-module ((gnu packages compression) #:select (xz zlib))
   #:use-module ((gnu packages freedesktop) #:select (xdg-desktop-portal-gtk))
   #:use-module ((gnu packages geo) #:select (gnome-maps))
-  #:use-module ((gnu packages gnome) #:select (calls gnome-contacts gnome-control-center geoclue))
+  #:use-module ((gnu packages gnome)
+                #:select (calls gnome-contacts gnome-control-center geoclue
+                          gsettings-desktop-schemas))
   #:use-module ((gnu packages gnome-xyz) #:select (portfolio megapixels))
   #:use-module ((gnu packages glib) #:select (gobject-introspection python-pygobject))
   #:use-module ((gnu packages gperf) #:select (gperf))
@@ -129,6 +131,9 @@
 (define geoclue-mobile
   (package
     (inherit geoclue)
+    (inputs
+     (modify-inputs (package-inputs geoclue)
+       (append gsettings-desktop-schemas)))
     (arguments
      (substitute-keyword-arguments (package-arguments geoclue)
        ((#:configure-flags flags #~'())
@@ -136,7 +141,22 @@
         ;; Keep the daemon's bus ownership/call policy in the retained tree.
         #~(cons* "--libdir=lib"
                  (string-append "-Ddbus-sys-dir=" #$output "/etc/dbus-1/system.d")
-                 #$flags))))))
+                 #$flags))
+       ((#:phases phases '%standard-phases)
+        #~(modify-phases #$phases
+            (add-after 'install 'wrap-gio-runtime
+              (lambda* (#:key inputs outputs #:allow-other-keys)
+                ;; The daemon has no login profile.  libsoup needs the
+                ;; glib-networking TLS module for the HTTPS Wi-Fi geolocation
+                ;; query; its proxy resolver also needs the GNOME proxy schemas.
+                ;; Without schemas, constructing the web source traps at startup.
+                (wrap-program (string-append #$output "/libexec/geoclue")
+                  `("GIO_EXTRA_MODULES" prefix
+                    (,(string-append (assoc-ref inputs "glib-networking")
+                                     "/lib/gio/modules")))
+                  `("XDG_DATA_DIRS" prefix
+                    (,(string-append (assoc-ref inputs "gsettings-desktop-schemas")
+                                     "/share"))))))))))))
 
 (define xdg-desktop-portal-gtk-mobile
   (package
@@ -217,7 +237,8 @@ camera profiles.  It includes tools for creating and inspecting raw images.")
                 (local-file
                  (canonicalize-path
                   (search-path %load-path (string-append "spartan/patches/" name)))))
-              '("megapixels-open-error.patch" "megapixels-calibration-search.patch")))))
+              '("megapixels-open-error.patch" "megapixels-calibration-search.patch"
+                "megapixels-preview-fallback.patch")))))
     (native-inputs
      (modify-inputs (package-native-inputs megapixels)
        (append gperf)))
@@ -254,6 +275,15 @@ camera profiles.  It includes tools for creating and inspecting raw images.")
   (package
     (inherit (with-managed-test-display chatty))
     (name "chatty-mobile")
+    (source
+     (origin
+       (inherit (package-source chatty))
+       (patches
+        (append (origin-patches (package-source chatty))
+                (list (local-file
+                       (canonicalize-path
+                        (search-path %load-path
+                                     "spartan/patches/chatty-eds-vcard-fields.patch"))))))))
     (inputs
      (modify-inputs (package-inputs chatty)
        (replace "feedbackd" feedbackd-next)

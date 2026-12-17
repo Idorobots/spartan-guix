@@ -6,12 +6,21 @@
 ;;; SPDX-License-Identifier: GPL-3.0-only
 
 (define-module (spartan packages mobile-broadband)
+  #:use-module ((gnu packages dns) #:select (c-ares))
   #:use-module (gnu packages freedesktop)
+  #:use-module ((gnu packages glib) #:select (glib))
+  #:use-module ((gnu packages gnome) #:select (libsoup-minimal mobile-broadband-provider-info))
+  #:use-module ((gnu packages messaging) #:select (libphonenumber))
+  #:use-module ((gnu packages pkg-config) #:select (pkg-config))
+  #:use-module ((gnu packages protobuf) #:select (protobuf))
+  #:use-module (guix build-system meson)
+  #:use-module (guix download)
   #:use-module (guix gexp)
   #:use-module (guix git-download)
+  #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix packages)
   #:use-module (guix utils)
-  #:export (libmbim-next libqmi-next modem-manager-next))
+  #:export (libmbim-next libqmi-next modem-manager-next mmsd-tng))
 
 (define libmbim-next
   (package
@@ -54,15 +63,18 @@
   (package
     (inherit modem-manager)
     (name "modem-manager-next")
-    (version "1.24.2")
+    ;; cellbroadcastd excludes 1.24.x because that series lacks complete
+    ;; SetChannels/QMI cell-broadcast support.  1.25.95 includes both and
+    ;; requires libqmi >= 1.37.95 (libqmi-next is 1.38.0).
+    (version "1.25.95")
     (source
      (origin
        (method git-fetch)
        (uri (git-reference
              (url "https://gitlab.freedesktop.org/mobile-broadband/ModemManager")
-             (commit version)))
+             (commit "61e2f69d489eceb51c0ac21c2989c18c3f00f734")))
        (file-name (git-file-name "ModemManager" version))
-       (sha256 (base32 "0aa2fgi4msgp0v5i2gjypfq1fcdc7s688vzwxd0n0qvvkjmcw4mc"))))
+       (sha256 (base32 "1yyqrcdax7bkjs8jmra9a4ah48k2acr0r5jcnzm289rf74nzs9n7"))))
     (arguments
      (substitute-keyword-arguments (package-arguments modem-manager)
        ((#:configure-flags flags #~'()) #~(cons "--libdir=lib" #$flags))))
@@ -70,3 +82,43 @@
      (modify-inputs (package-inputs modem-manager)
        (replace "libmbim" libmbim-next)
        (replace "libqmi" libqmi-next)))))
+
+(define mmsd-tng
+  (package
+    (name "mmsd-tng")
+    (version "2.6.4")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://gitlab.com/kop316/mmsd/-/archive/"
+                           version "/mmsd-" version ".tar.gz"))
+       (sha256 (base32 "1v9kwv3q6q9armqmbb5ic0yabrzn6nf6vnbfix6l0r06hg8x8wjp"))))
+    (build-system meson-build-system)
+    (arguments
+     (list
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'install-dbus-service
+            (lambda* (#:key outputs #:allow-other-keys)
+              ;; Chatty watches this session-bus name with AUTO_START.  Use
+              ;; direct D-Bus activation on Guix rather than a systemd user unit.
+              (let* ((out (assoc-ref outputs "out"))
+                     (services (string-append out "/share/dbus-1/services")))
+                (mkdir-p services)
+                (call-with-output-file
+                    (string-append services "/org.ofono.mms.service")
+                  (lambda (port)
+                    (format port "[D-BUS Service]~%Name=org.ofono.mms~%Exec=~a/bin/mmsdtng~%"
+                            out)))))))))
+    (native-inputs (list pkg-config))
+    ;; libphonenumber's public headers include Protobuf headers.
+    (inputs (list c-ares glib libphonenumber libsoup-minimal protobuf
+                  mobile-broadband-provider-info modem-manager-next))
+    (home-page "https://gitlab.com/kop316/mmsd")
+    (synopsis "Multimedia messaging daemon for ModemManager")
+    (description
+     "Mmsd-tng sends and receives MMS messages through ModemManager and exposes
+them on the session D-Bus for clients such as Chatty.  It looks up carrier MMS
+settings in the mobile broadband provider database and uses an existing cellular
+data connection managed by the operating system.")
+    (license license:gpl2)))

@@ -85,6 +85,11 @@
     (file-name "pinephone-eg25-manager.patch")
     (sha256 (base32 "0r15yiasmk51fsvvfni8zzacdkn069gm4d9wxvs42cv6cfffmnav"))))
 
+(define (spartan-kernel-patch name)
+  (local-file
+   (canonicalize-path
+    (search-path %load-path (string-append "spartan/patches/" name)))))
+
 (define linux-pinephone
   (let* ((version "6.17.5")
          (source
@@ -94,7 +99,13 @@
                                 "orange-pi-6.17-20251026-1441.tar.gz"))
             (file-name (string-append "linux-pinephone-" version ".tar.gz"))
             (sha256 (base32 "192gy9kks5pg6cnrxfld1nvv5p7hdpnwzcg3q0baja5lajx73snl"))
-            (patches (list pinephone-modem-power-patch))))
+            (patches (list pinephone-modem-power-patch
+                           (spartan-kernel-patch
+                            "linux-rtw88-8703b-card-enable.patch")
+                           (spartan-kernel-patch
+                            "linux-rtw88-8703b-lps-pci-only.patch")
+                           (spartan-kernel-patch
+                            "linux-rtw88-tx-report-timeout.patch")))))
          (base
           ((@@ (gnu packages linux) make-linux*)
            version source '("aarch64-linux") '()

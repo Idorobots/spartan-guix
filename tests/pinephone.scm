@@ -140,6 +140,16 @@
                phosh phoc phosh-session-manager gmobile-next feedbackd-next
                polkit-next libmbim-next libqmi-next modem-manager-next)))
 
+(test-assert "PinePhone kernel carries the RTL8723CS SDIO reset and TX fixes"
+  (let ((patches (filter-map (lambda (patch)
+                               (and (local-file? patch)
+                                    (local-file-name patch)))
+                             (origin-patches (package-source linux-pinephone)))))
+    (lset= string=? patches
+           '("linux-rtw88-8703b-card-enable.patch"
+             "linux-rtw88-8703b-lps-pci-only.patch"
+             "linux-rtw88-tx-report-timeout.patch"))))
+
 ;; Exercise the real Extlinux generator: DTB, kernel, initrd and boot arguments
 ;; must stay paired for both the current and rollback system generations.
 (define fixture (file-union "pinephone-test-kernel" '()))
