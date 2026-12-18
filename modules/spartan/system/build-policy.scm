@@ -125,11 +125,14 @@ respect the package's effective output system."
                #:forced-package-transform force-package
                #:select-package
                (lambda (p destination target)
-                 ;; Native/implicit build inputs may not have passed through
-                 ;; the runtime rewriter.  Match original objects as at roots.
-                 ;; Cross requests already have an adapter's recipe.
-                 (if (and (not target) (not (string=? system build-system))
-                          (string=? destination system) (memq p mixed-packages))
+                 ;; Both native output requests and explicit cross requests can
+                 ;; reach an original mixed package.  Route both through the
+                 ;; same handler so deployment helpers and cross consumers share
+                 ;; dependency paths and derivations instead of building twice.
+                 (if (and (not (string=? system build-system))
+                          (string=? (gnu-triplet->nix-system (or target destination))
+                                    system)
+                          (memq p mixed-packages))
                      (runtime p)
                      p))))
           (lambda (rewrite owns?)

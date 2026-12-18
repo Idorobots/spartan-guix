@@ -159,6 +159,36 @@
             #:package-transform package-transform)))
    '("generic" "raspberry-pi" "pinephone"))
 
+  ;; A mixed root can be reached as a native output request (deployment helpers)
+  ;; or through a cross consumer.  Available native propagated libraries must
+  ;; keep the same paths in both cases, regardless of which request comes first.
+  (for-each
+   (lambda (system target)
+     (for-each
+      (lambda (cross-first?)
+        (parameterize ((%current-system system) (%current-target-system #f))
+          (let* ((child (fixture "mixed-request-library"))
+                 (base (package (inherit (fixture "mixed-request-consumer"))
+                         (propagated-inputs (list child))))
+                 (policy (make-build-policy #:system system #:build-system "x86_64-linux"
+                                            #:mixed-packages (list base))))
+            (parameterize ((available? (lambda (p candidate system) (eq? p child))))
+              (let* ((selected (build-policy-package policy base))
+                     (native (lambda () (derivation-file-name (lower selected system))))
+                     (cross (lambda ()
+                              (parameterize ((%graft? #f))
+                                (derivation-file-name
+                                 (run-with-store store
+                                   (lower-object selected "x86_64-linux" #:target target))))))
+                     (first ((if cross-first? cross native)))
+                     (second ((if cross-first? native cross))))
+                (test-equal (string-append system ": mixed native and cross requests share a derivation, "
+                                           (if cross-first? "cross first" "native first"))
+                  first second))))))
+      '(#f #t)))
+   '("armhf-linux" "aarch64-linux")
+   '("arm-linux-gnueabihf" "aarch64-linux-gnu"))
+
   (test-assert "unguarded forced and ordinary transforms survive internal copies without stacking"
     (let* ((base (fixture "composed-once"))
            (append-version
